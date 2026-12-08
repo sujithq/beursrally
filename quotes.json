@@ -1,15 +1,15 @@
 {
   "version": 1,
   "status": "complete",
-  "checkedAt": "2026-12-08T13:03:10.534Z",
+  "checkedAt": "2026-12-08T13:04:13.563Z",
   "provider": {
     "name": "Yahoo Finance",
     "note": "Best-effort latest regular market value; not a real-time or guaranteed feed."
   },
   "targetCurrency": "EUR",
   "fx": {
-    "usdPerEur": 1.0848,
-    "eurPerGbp": 1.1971
+    "usdPerEur": 1.085,
+    "eurPerGbp": 1.1972
   },
   "quotes": [
     {
@@ -17,13 +17,13 @@
       "name": "Akamai Technologies",
       "symbol": "AKAM",
       "provider": "Yahoo Finance chart API",
-      "price": 98.83849558,
+      "price": 98.8202765,
       "currency": "EUR",
       "sourcePrice": 107.22,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -31,13 +31,13 @@
       "name": "Kraft Heinz",
       "symbol": "KHC",
       "provider": "Yahoo Finance chart API",
-      "price": 23.67256637,
+      "price": 23.66820276,
       "currency": "EUR",
       "sourcePrice": 25.68,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:03.000Z",
       "exchange": "NYQ",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -45,13 +45,13 @@
       "name": "Microsoft",
       "symbol": "MSFT",
       "provider": "Yahoo Finance chart API",
-      "price": 422.7230826,
+      "price": 422.64516129,
       "currency": "EUR",
       "sourcePrice": 458.57,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -59,13 +59,13 @@
       "name": "NVIDIA",
       "symbol": "NVDA",
       "provider": "Yahoo Finance chart API",
-      "price": 120.63974926,
+      "price": 120.61751152,
       "currency": "EUR",
       "sourcePrice": 130.87,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:00.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -73,13 +73,13 @@
       "name": "Advanced Micro Devices",
       "symbol": "AMD",
       "provider": "Yahoo Finance chart API",
-      "price": 395.17883481,
+      "price": 395.10599078,
       "currency": "EUR",
       "sourcePrice": 428.69,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -93,7 +93,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T11:10:31.000Z",
       "exchange": "BRU",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -107,7 +107,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T12:42:11.000Z",
       "exchange": "BRU",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -115,13 +115,13 @@
       "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
       "symbol": "IWDA.AS",
       "provider": "Yahoo Finance chart API",
-      "price": 128.54,
+      "price": 128.58,
       "currency": "EUR",
-      "sourcePrice": 128.54,
+      "sourcePrice": 128.58,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T12:47:59.000Z",
+      "asOf": "2026-12-08T12:49:00.000Z",
       "exchange": "AMS",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -129,13 +129,13 @@
       "name": "iShares MSCI EM ex China UCITS ETF USD Acc",
       "symbol": "EXCH.AS",
       "provider": "Yahoo Finance chart API",
-      "price": 7.58388643,
+      "price": 7.58248848,
       "currency": "EUR",
       "sourcePrice": 8.227,
       "sourceCurrency": "USD",
       "asOf": "2026-12-08T11:07:07.000Z",
       "exchange": "AMS",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -149,7 +149,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T12:45:22.000Z",
       "exchange": "STU",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -163,7 +163,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T07:07:21.000Z",
       "exchange": "MUN",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     },
     {
@@ -177,7 +177,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T12:42:26.000Z",
       "exchange": "GER",
-      "fetchedAt": "2026-12-08T13:03:10.534Z",
+      "fetchedAt": "2026-12-08T13:04:13.563Z",
       "stale": false
     }
   ],
