@@ -9,6 +9,8 @@ The app is published from [`sujithq/beursrally`](https://github.com/sujithq/beur
 **[sujithq.github.io/beursrally](https://sujithq.github.io/beursrally/)**. Every push to `main` runs
 the calculation tests and deploys the repository root through
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+The account's verified custom-domain alias is also live at
+[quintelier.dev/beursrally](https://quintelier.dev/beursrally/).
 
 ## Open the app
 
