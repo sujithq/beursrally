@@ -2,7 +2,10 @@ name: Refresh market quotes
 
 on:
   schedule:
-    - cron: "*/5 8-21 * * 1-5"
+    - cron: "*/5 9-16 * * 1-5"
+      timezone: "Europe/Brussels"
+    - cron: "0-30/5 17 * * 1-5"
+      timezone: "Europe/Brussels"
   workflow_dispatch:
 
 permissions:
