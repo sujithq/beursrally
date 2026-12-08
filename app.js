@@ -101,6 +101,14 @@
     }
   }
 
+  function formatSignedMoney(value, currency) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) {
+      return "—";
+    }
+    return `${amount >= 0 ? "+" : ""}${formatMoney(amount, currency)}`;
+  }
+
   function formatPrice(value, currency) {
     return formatMoney(value, currency, {
       minimumFractionDigits: 2,
@@ -948,13 +956,83 @@
         ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
         : ""
     }`;
+    const notableChange = Logic.notablePortfolioChange(series);
     renderCapitalEvolutionChart(container, series, {
       currency: app.selectedCurrency,
       note,
       ariaLabel: "Portfolio invested capital and market value by day since the first purchase",
       gradientId: "portfolio-market-area",
       marketLabel: "portfolio market value",
+      highlightDate: notableChange?.point.date || "",
     });
+    renderPortfolioChangeExplanation(container, notableChange, app.selectedCurrency);
+  }
+
+  function readableHoldingNames(names) {
+    const unique = [...new Set(names.filter(Boolean))];
+    if (unique.length <= 1) {
+      return unique[0] || "a holding";
+    }
+    if (unique.length === 2) {
+      return `${unique[0]} and ${unique[1]}`;
+    }
+    return `${unique[0]}, ${unique[1]}, and ${unique.length - 2} more`;
+  }
+
+  function renderPortfolioChangeExplanation(container, change, currency) {
+    if (!change) {
+      return;
+    }
+
+    const date = formatDate(change.point.at);
+    let explanation = "";
+    if (change.kind === "coverage") {
+      const holdings = readableHoldingNames(change.point.newlyCoveredHoldings);
+      const rest = Math.abs(change.comparableMarketValueChange) < 0.01
+        ? "The previously covered holdings were essentially unchanged."
+        : `Previously covered holdings moved ${formatSignedMoney(
+          change.comparableMarketValueChange,
+          currency,
+        )}.`;
+      explanation = `Market value changed ${formatSignedMoney(
+        change.marketValueChange,
+        currency,
+      )}. ${formatMoney(
+        change.coverageAddedValue,
+        currency,
+      )} from ${holdings} entered the total because history coverage increased from ${
+        change.previous.coveredHoldings
+      } to ${
+        change.point.coveredHoldings
+      } holdings. That amount is newly visible data, not a market gain. ${rest}`;
+    } else if (change.kind === "transaction") {
+      explanation = `Market value changed ${formatSignedMoney(
+        change.marketValueChange,
+        currency,
+      )}, while invested capital changed ${formatSignedMoney(
+        change.investedCapitalChange,
+        currency,
+      )} from executed transactions in ${readableHoldingNames(
+        change.point.transactionHoldings,
+      )}. This step is cash-flow driven rather than a same-day return.`;
+    } else {
+      explanation = `Market value changed ${formatSignedMoney(
+        change.marketValueChange,
+        currency,
+      )}, above its recent daily range. Holdings and coverage were unchanged, so this step comes from market-price or FX movement.`;
+    }
+
+    container.insertAdjacentHTML("beforeend", `
+      <aside class="portfolio-change-note" data-change-kind="${escapeHtml(change.kind)}">
+        <span class="portfolio-change-icon" aria-hidden="true">
+          <svg><use href="#icon-info"/></svg>
+        </span>
+        <div>
+          <strong>Why the ${escapeHtml(date)} move stands out</strong>
+          <p>${escapeHtml(explanation)}</p>
+        </div>
+      </aside>
+    `);
   }
 
   function sortHoldings(holdings) {
@@ -1828,10 +1906,12 @@
 
     const marketPoints = hasMarketSeries ? points.map((point, index) => `
       <circle
-        class="chart-point-market"
+        class="chart-point-market${
+          point.date === options.highlightDate ? " is-material-move" : ""
+        }"
         cx="${xFor(index)}"
         cy="${yFor(point.marketValue)}"
-        r="4"
+        r="${point.date === options.highlightDate ? 6 : 4}"
       ><title>${escapeHtml(`${formatDateTime(point.at)}: ${options.marketLabel || "market value"} ${formatMoney(
         point.marketValue,
         currency,

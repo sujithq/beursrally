@@ -374,6 +374,55 @@ test("aggregates daily invested and market value for the whole portfolio", () =>
   closeTo(series[2].marketValue, 47);
 });
 
+test("attributes a material step caused by newly available history coverage", () => {
+  const records = [
+    transaction({
+      id: "coverage-h1",
+      isin: "US0000000001",
+      company: "Covered First",
+      executedAt: "2026-01-01T10:00:00Z",
+      quantity: 2,
+      unitPrice: 10,
+      fees: 1,
+    }),
+    transaction({
+      id: "coverage-h2",
+      isin: "US0000000002",
+      company: "Covered Later",
+      executedAt: "2026-01-01T11:00:00Z",
+      quantity: 3,
+      unitPrice: 5,
+      fees: 0.5,
+    }),
+  ];
+  const holdings = Logic.calculateHoldings(records);
+  const h1 = holdings.find((holding) => holding.isin === "US0000000001");
+  const h2 = holdings.find((holding) => holding.isin === "US0000000002");
+  const series = Logic.portfolioDailySeries(holdings, {
+    [h1.key]: { points: [
+      { date: "2026-01-01", price: 11 },
+      { date: "2026-01-02", price: 12 },
+      { date: "2026-01-03", price: 13 },
+    ] },
+    [h2.key]: { points: [
+      { date: "2026-01-03", price: 6 },
+    ] },
+  });
+
+  assert.strictEqual(series[0].activeHoldings, 2);
+  assert.strictEqual(series[0].coveredHoldings, 1);
+  assert.strictEqual(series[2].coveredHoldings, 2);
+  closeTo(series[2].coverageAddedValue, 18);
+  assert.deepStrictEqual(series[2].newlyCoveredHoldings, ["Covered Later"]);
+
+  const change = Logic.notablePortfolioChange(series);
+  assert.strictEqual(change.kind, "coverage");
+  assert.strictEqual(change.point.date, "2026-01-03");
+  closeTo(change.marketValueChange, 20);
+  closeTo(change.comparableMarketValueChange, 2);
+  closeTo(change.investedCapitalChange, 0);
+});
+
 test("sorts holdings in either direction and keeps missing quotes last", () => {
   const holdings = [
     { company: "Beta", shares: 3, averageBuyPrice: 4, investedCapital: 12, currentQuote: null, unrealizedGain: null },

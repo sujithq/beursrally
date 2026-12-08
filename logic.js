@@ -557,6 +557,8 @@
         state: { shares: 0, grossBasis: 0, feeBasis: 0 },
         latestPrice: null,
         quoteDate,
+        wasActive: false,
+        wasCovered: false,
       };
     });
 
@@ -566,8 +568,13 @@
       let marketValue = 0;
       let activeHoldings = 0;
       let coveredHoldings = 0;
+      let coverageAddedValue = 0;
+      let transactionCount = 0;
+      const newlyCoveredHoldings = [];
+      const transactionHoldings = [];
 
       for (const position of positionStates) {
+        const previousTransactionIndex = position.transactionIndex;
         while (
           position.transactionIndex < position.transactions.length &&
           localDateKey(position.transactions[position.transactionIndex].executedAt) <= date
@@ -578,6 +585,11 @@
           );
           position.transactionIndex += 1;
         }
+        const appliedTransactions = position.transactionIndex - previousTransactionIndex;
+        if (appliedTransactions > 0) {
+          transactionCount += appliedTransactions;
+          transactionHoldings.push(position.holding.company);
+        }
         while (
           position.pointIndex < position.points.length &&
           position.points[position.pointIndex].date <= date
@@ -585,24 +597,33 @@
           position.latestPrice = numberValue(position.points[position.pointIndex].price);
           position.pointIndex += 1;
         }
-        if (position.state.shares <= EPSILON) {
-          continue;
+
+        const isActive = position.state.shares > EPSILON;
+        let positionMarketValue = null;
+        if (isActive) {
+          activeHoldings += 1;
+          investedCapital += position.state.grossBasis + position.state.feeBasis;
+          let price = position.latestPrice;
+          if (
+            position.quoteDate === date &&
+            Number.isFinite(numberValue(position.holding.currentQuote)) &&
+            numberValue(position.holding.currentQuote) > 0
+          ) {
+            price = numberValue(position.holding.currentQuote);
+          }
+          if (Number.isFinite(price) && price > 0) {
+            positionMarketValue = position.state.shares * price;
+            marketValue += positionMarketValue;
+            coveredHoldings += 1;
+            if (position.wasActive && !position.wasCovered) {
+              coverageAddedValue += positionMarketValue;
+              newlyCoveredHoldings.push(position.holding.company);
+            }
+          }
         }
 
-        activeHoldings += 1;
-        investedCapital += position.state.grossBasis + position.state.feeBasis;
-        let price = position.latestPrice;
-        if (
-          position.quoteDate === date &&
-          Number.isFinite(numberValue(position.holding.currentQuote)) &&
-          numberValue(position.holding.currentQuote) > 0
-        ) {
-          price = numberValue(position.holding.currentQuote);
-        }
-        if (Number.isFinite(price) && price > 0) {
-          marketValue += position.state.shares * price;
-          coveredHoldings += 1;
-        }
+        position.wasActive = isActive;
+        position.wasCovered = isActive && positionMarketValue != null;
       }
 
       if (activeHoldings === 0) {
@@ -615,10 +636,91 @@
         marketValue: coveredHoldings > 0 ? marketValue : null,
         activeHoldings,
         coveredHoldings,
+        transactionCount,
+        transactionHoldings: [...new Set(transactionHoldings)],
+        coverageAddedValue,
+        newlyCoveredHoldings: [...new Set(newlyCoveredHoldings)],
       });
     }
 
     return result;
+  }
+
+  function median(values) {
+    if (!values.length) {
+      return 0;
+    }
+    const sorted = [...values].sort((a, b) => a - b);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2
+      ? sorted[middle]
+      : (sorted[middle - 1] + sorted[middle]) / 2;
+  }
+
+  function notablePortfolioChange(series) {
+    if (!Array.isArray(series) || series.length < 2) {
+      return null;
+    }
+
+    const comparisons = series.slice(1).map((point, index) => {
+      const previous = series[index];
+      if (!Number.isFinite(point.marketValue) || !Number.isFinite(previous.marketValue)) {
+        return null;
+      }
+      const marketValueChange = point.marketValue - previous.marketValue;
+      const coverageAddedValue = Number.isFinite(point.coverageAddedValue)
+        ? point.coverageAddedValue
+        : 0;
+      return {
+        point,
+        previous,
+        marketValueChange,
+        comparableMarketValueChange: marketValueChange - coverageAddedValue,
+        investedCapitalChange: point.investedCapital - previous.investedCapital,
+        coverageAddedValue,
+      };
+    }).filter(Boolean);
+
+    const baselineMagnitude = median(comparisons
+      .filter((comparison) => (
+        comparison.coverageAddedValue <= EPSILON &&
+        comparison.point.transactionCount === 0
+      ))
+      .map((comparison) => Math.abs(comparison.marketValueChange)));
+
+    let notable = null;
+    for (const comparison of comparisons) {
+      const previousValue = Math.max(
+        Math.abs(comparison.previous.marketValue),
+        Math.abs(comparison.previous.investedCapital),
+        1,
+      );
+      const threshold = Math.max(1, previousValue * 0.02, baselineMagnitude * 2.5);
+      let kind = "";
+      if (
+        comparison.coverageAddedValue >= threshold &&
+        comparison.point.newlyCoveredHoldings?.length
+      ) {
+        kind = "coverage";
+      } else if (
+        Math.abs(comparison.investedCapitalChange) >= threshold &&
+        comparison.point.transactionCount > 0
+      ) {
+        kind = "transaction";
+      } else if (Math.abs(comparison.marketValueChange) >= threshold) {
+        kind = "market";
+      }
+      if (!kind) {
+        continue;
+      }
+      notable = {
+        ...comparison,
+        kind,
+        threshold,
+      };
+    }
+
+    return notable;
   }
 
   function holdingSortValue(holding, key) {
@@ -716,6 +818,7 @@
     holdingTimeline,
     holdingDailySeries,
     portfolioDailySeries,
+    notablePortfolioChange,
     sortHoldings,
     portfolioSummary,
   });

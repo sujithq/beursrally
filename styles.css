@@ -1900,6 +1900,47 @@
     fill: #b4c947;
   }
 
+  .chart-point-market.is-material-move {
+    stroke: var(--accent);
+    stroke-width: 3;
+  }
+
+  .portfolio-change-note {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 11px;
+    margin-top: 16px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    border-radius: 12px;
+    background: var(--surface-soft);
+  }
+
+  .portfolio-change-icon {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    color: var(--accent);
+  }
+
+  .portfolio-change-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .portfolio-change-note strong {
+    font-size: 0.76rem;
+  }
+
+  .portfolio-change-note p {
+    margin-top: 4px;
+    color: var(--ink-soft);
+    font-size: 0.72rem;
+    line-height: 1.55;
+  }
+
   .chart-no-quote {
     display: grid;
     place-items: center;
