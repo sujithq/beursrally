@@ -7,6 +7,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: refresh-market-quotes
@@ -15,6 +17,9 @@ concurrency:
 jobs:
   refresh:
     name: Publish latest quotes
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out
@@ -39,3 +44,15 @@ jobs:
           git add quotes.json
           git commit -m "Refresh market quotes"
           git push
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Deploy refreshed Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
