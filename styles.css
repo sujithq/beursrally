@@ -1070,13 +1070,71 @@
     min-width: 0;
   }
 
+  .quote-feed-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-top: 5px;
+  }
+
+  .quote-refresh-control {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--ink-soft);
+    font-size: 0.66rem;
+    font-weight: 700;
+  }
+
+  .quote-refresh-control select {
+    width: auto;
+    min-height: 30px;
+    padding: 4px 25px 4px 8px;
+    border-radius: 8px;
+    font-size: 0.68rem;
+  }
+
   .quote-feed-copy .quote-refresh-button {
     min-height: 24px;
-    padding: 4px 0 0;
+    padding: 4px 0;
     font-size: 0.68rem;
   }
 
   .manual-quote-note.is-warning {
+    color: var(--warning);
+  }
+
+  .quote-value {
+    display: flex !important;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .quote-trend {
+    display: inline-flex;
+    align-items: center;
+    min-height: 20px;
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 0.63rem;
+    font-weight: 800;
+    letter-spacing: 0;
+  }
+
+  .quote-trend-up {
+    background: var(--positive-soft);
+    color: var(--positive);
+  }
+
+  .quote-trend-down {
+    background: var(--negative-soft);
+    color: var(--negative);
+  }
+
+  .quote-trend-flat {
+    background: var(--warning-soft);
     color: var(--warning);
   }
 
@@ -1857,7 +1915,7 @@
 
   .import-counts {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     gap: 8px;
   }
 

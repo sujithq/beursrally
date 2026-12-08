@@ -107,6 +107,53 @@ test("does not flag different currencies or opposite sides as duplicates", () =>
   );
 });
 
+test("blocks one ISIN from being assigned to a materially different company", () => {
+  const nvidia = transaction({
+    company: "NVIDIA Ord Shs",
+    ticker: "NVDA",
+    isin: "US67066G1040",
+  });
+  const microsoftWithNvidiaIsin = transaction({
+    id: "microsoft-wrong-isin",
+    company: "Microsoft Ord Shs",
+    ticker: "MSFT",
+    isin: "US67066G1040",
+  });
+  const bpost = transaction({
+    id: "bpost",
+    company: "Bpost Ord Shs",
+    isin: "BE0974268972",
+  });
+  const atenorWithBpostIsin = transaction({
+    id: "atenor-wrong-isin",
+    company: "Atenor Ord Shs",
+    isin: "BE0974268972",
+  });
+  const atenordSpellingVariant = transaction({
+    id: "atenord-spelling",
+    company: "Atenord Ord Shs",
+    isin: "BE0003837540",
+  });
+  const atenor = transaction({
+    id: "atenor",
+    company: "Atenor Ord Shs",
+    isin: "BE0003837540",
+  });
+
+  assert.deepStrictEqual(
+    Logic.findIdentifierConflicts(microsoftWithNvidiaIsin, [nvidia]),
+    [nvidia],
+  );
+  assert.deepStrictEqual(
+    Logic.findIdentifierConflicts(atenorWithBpostIsin, [bpost]),
+    [bpost],
+  );
+  assert.deepStrictEqual(
+    Logic.findIdentifierConflicts(atenordSpellingVariant, [atenor]),
+    [],
+  );
+});
+
 test("defaults fees and investment basis to EUR settlement while retaining market currency", () => {
   const validation = Logic.validateTransaction(transaction({
     currency: "USD",

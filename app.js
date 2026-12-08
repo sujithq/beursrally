@@ -5,6 +5,10 @@
   const STORAGE_VERSION = 1;
   const BACKUP_FORMAT = "keystone-portfolio-backup";
   const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+  const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
+  const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
+  const QUOTE_CHANGE_EPSILON = 1e-8;
+  let quoteRefreshTimer = null;
 
   const app = {
     storage: new window.LocalPortfolioStorage(),
@@ -12,7 +16,14 @@
       version: STORAGE_VERSION,
       transactions: [],
       quotes: {},
-      preferences: { dashboardCurrency: "EUR" },
+      preferences: {
+        dashboardCurrency: "EUR",
+        quoteRefreshMinutes: DEFAULT_QUOTE_REFRESH_MINUTES,
+      },
+      quoteHistory: {
+        checkedAt: null,
+        quotes: {},
+      },
       updatedAt: null,
     },
     currentView: "dashboard",
@@ -228,7 +239,14 @@
         version: STORAGE_VERSION,
         transactions: [],
         quotes: {},
-        preferences: { dashboardCurrency: "EUR" },
+        preferences: {
+          dashboardCurrency: "EUR",
+          quoteRefreshMinutes: DEFAULT_QUOTE_REFRESH_MINUTES,
+        },
+        quoteHistory: {
+          checkedAt: null,
+          quotes: {},
+        },
         updatedAt: null,
       };
     }
@@ -237,6 +255,7 @@
       ? raw.transactions.map(normalizeLoadedTransaction)
       : [];
     const quotes = {};
+    const quoteHistory = {};
 
     if (raw.quotes && typeof raw.quotes === "object" && !Array.isArray(raw.quotes)) {
       for (const [key, rawQuote] of Object.entries(raw.quotes)) {
@@ -254,6 +273,31 @@
       }
     }
 
+    const rawHistory = raw.quoteHistory && raw.quoteHistory.quotes;
+    if (rawHistory && typeof rawHistory === "object" && !Array.isArray(rawHistory)) {
+      for (const [key, rawHistoryQuote] of Object.entries(rawHistory)) {
+        const price = Number(rawHistoryQuote && rawHistoryQuote.price);
+        const currency = Logic.normalizeCurrency(rawHistoryQuote && rawHistoryQuote.currency);
+        if (Number.isFinite(price) && price > 0 && key && /^[A-Z]{3}$/.test(currency)) {
+          const previousPrice = Number(rawHistoryQuote.previousPrice);
+          quoteHistory[key] = {
+            ...rawHistoryQuote,
+            key,
+            price,
+            previousPrice: Number.isFinite(previousPrice) && previousPrice > 0
+              ? previousPrice
+              : price,
+            previousAt: rawHistoryQuote.previousAt || rawHistoryQuote.asOf || null,
+            direction: [-1, 0, 1].includes(Number(rawHistoryQuote.direction))
+              ? Number(rawHistoryQuote.direction)
+              : 0,
+            currency,
+          };
+        }
+      }
+    }
+
+    const configuredRefresh = Number(raw.preferences && raw.preferences.quoteRefreshMinutes);
     return {
       version: STORAGE_VERSION,
       transactions,
@@ -262,6 +306,13 @@
         dashboardCurrency: Logic.normalizeCurrency(
           raw.preferences && raw.preferences.dashboardCurrency,
         ) || "EUR",
+        quoteRefreshMinutes: QUOTE_REFRESH_OPTIONS.includes(configuredRefresh)
+          ? configuredRefresh
+          : DEFAULT_QUOTE_REFRESH_MINUTES,
+      },
+      quoteHistory: {
+        checkedAt: Logic.canonicalDatetime(raw.quoteHistory && raw.quoteHistory.checkedAt) || null,
+        quotes: quoteHistory,
       },
       updatedAt: raw.updatedAt || null,
     };
@@ -272,6 +323,26 @@
       const loaded = await app.storage.init();
       app.portfolio = normalizeLoadedPortfolio(loaded);
       app.selectedCurrency = app.portfolio.preferences.dashboardCurrency || "EUR";
+      app.publishedQuotes = Object.fromEntries(
+        Object.values(app.portfolio.quoteHistory.quotes).map((quote) => [
+          quote.key,
+          {
+            ...quote,
+            source: "published",
+          },
+        ]),
+      );
+      if (Object.keys(app.publishedQuotes).length) {
+        app.quoteFeed = {
+          ...app.quoteFeed,
+          status: "cached",
+          checkedAt: app.portfolio.quoteHistory.checkedAt,
+          sourceCount: Object.keys(app.publishedQuotes).length,
+          staleCount: Object.values(app.publishedQuotes).filter((quote) => quote.stale).length,
+          errorCount: 0,
+          message: "",
+        };
+      }
       app.storageMessage = app.storage.warning;
       updateStorageUi("ready");
     } catch (error) {
@@ -299,6 +370,64 @@
     };
   }
 
+  function buildQuoteHistory(quotes, checkedAt) {
+    const previous = app.portfolio.quoteHistory?.quotes || {};
+    const nextQuotes = {};
+
+    for (const quote of Object.values(quotes)) {
+      const prior = previous[quote.key];
+      const priceChanged = prior &&
+        Math.abs(Number(quote.price) - Number(prior.price)) > QUOTE_CHANGE_EPSILON;
+      const newMarketSnapshot = prior && prior.asOf !== quote.asOf;
+      let previousPrice = Number(prior?.previousPrice);
+      let previousAt = prior?.previousAt || null;
+      let direction = Number(prior?.direction) || 0;
+
+      if (!prior || !Number.isFinite(previousPrice) || previousPrice <= 0) {
+        previousPrice = quote.price;
+        previousAt = quote.asOf;
+        direction = 0;
+      } else if (priceChanged) {
+        previousPrice = Number(prior.price);
+        previousAt = prior.asOf || quote.asOf;
+        direction = Math.sign(quote.price - previousPrice);
+      } else if (newMarketSnapshot) {
+        previousPrice = quote.price;
+        previousAt = quote.asOf;
+        direction = 0;
+      }
+
+      nextQuotes[quote.key] = {
+        ...quote,
+        previousPrice,
+        previousAt,
+        direction,
+      };
+    }
+
+    return {
+      checkedAt,
+      quotes: nextQuotes,
+    };
+  }
+
+  async function persistQuoteHistory(quoteHistory) {
+    const nextPortfolio = {
+      ...app.portfolio,
+      quoteHistory,
+    };
+    app.portfolio = nextPortfolio;
+
+    try {
+      await app.storage.save(nextPortfolio);
+      return true;
+    } catch (error) {
+      app.storageMessage = `Quote movement could not be cached: ${error.message}`;
+      updateStorageUi("error");
+      return false;
+    }
+  }
+
   function updateQuoteFeedUi() {
     const status = $("quote-feed-status");
     const button = $("refresh-quotes-button");
@@ -310,6 +439,13 @@
     const feed = app.quoteFeed;
     button.disabled = feed.status === "loading";
     button.textContent = feed.status === "loading" ? "Checking…" : "Refresh prices";
+    const intervalSelect = $("quote-refresh-interval");
+    if (intervalSelect) {
+      intervalSelect.value = String(
+        app.portfolio.preferences.quoteRefreshMinutes || DEFAULT_QUOTE_REFRESH_MINUTES,
+      );
+      intervalSelect.disabled = feed.status === "loading";
+    }
     note.classList.toggle(
       "is-warning",
       ["partial", "unavailable"].includes(feed.status),
@@ -322,7 +458,11 @@
     if (feed.status === "ready") {
       status.textContent = `${feed.sourceCount} published prices checked ${
         formatDateTime(feed.checkedAt)
-      }. Manual quotes override them.`;
+      }. Checking every ${app.portfolio.preferences.quoteRefreshMinutes} min while open.`;
+      return;
+    }
+    if (feed.status === "cached") {
+      status.textContent = `${feed.sourceCount} cached prices ready. Checking the latest published snapshot…`;
       return;
     }
     if (feed.status === "partial") {
@@ -376,14 +516,27 @@
       }
 
       app.publishedQuotes = quotes;
+      const quoteHistory = buildQuoteHistory(quotes, checkedAt);
+      const historySaved = await persistQuoteHistory(quoteHistory);
       app.quoteFeed = {
         status: payload.status === "partial" ? "partial" : "ready",
         checkedAt,
         sourceCount: Object.keys(quotes).length,
         staleCount: Object.values(quotes).filter((quote) => quote.stale).length,
         errorCount: Array.isArray(payload.errors) ? payload.errors.length : 0,
-        message: "",
+        message: historySaved
+          ? ""
+          : "Fresh prices are shown for this visit, but movement history could not be saved.",
       };
+      app.publishedQuotes = Object.fromEntries(
+        Object.entries(quoteHistory.quotes).map(([key, quote]) => [
+          key,
+          {
+            ...quote,
+            source: "published",
+          },
+        ]),
+      );
       renderAll();
       if (announce) {
         showToast(
@@ -409,6 +562,76 @@
       }
       return false;
     }
+  }
+
+  function scheduleQuoteRefresh() {
+    if (quoteRefreshTimer !== null) {
+      window.clearInterval(quoteRefreshTimer);
+      quoteRefreshTimer = null;
+    }
+    const minutes = QUOTE_REFRESH_OPTIONS.includes(
+      Number(app.portfolio.preferences.quoteRefreshMinutes),
+    )
+      ? Number(app.portfolio.preferences.quoteRefreshMinutes)
+      : DEFAULT_QUOTE_REFRESH_MINUTES;
+    if (window.location.protocol === "file:") {
+      return;
+    }
+    quoteRefreshTimer = window.setInterval(() => {
+      void refreshPublishedQuotes();
+    }, minutes * 60 * 1000);
+  }
+
+  async function updateQuoteRefreshInterval(event) {
+    const minutes = Number(event.target.value);
+    if (!QUOTE_REFRESH_OPTIONS.includes(minutes)) {
+      return;
+    }
+    const previous = app.portfolio.preferences.quoteRefreshMinutes;
+    const nextPortfolio = {
+      ...app.portfolio,
+      preferences: {
+        ...app.portfolio.preferences,
+        quoteRefreshMinutes: minutes,
+      },
+    };
+    const success = await persistPortfolio(nextPortfolio);
+    if (success) {
+      scheduleQuoteRefresh();
+    } else {
+      event.target.value = String(previous);
+    }
+  }
+
+  function quoteTrendMarkup(holding) {
+    const history = app.portfolio.quoteHistory?.quotes?.[holding.key];
+    if (!holding.quote || holding.quote.source !== "published" || !history) {
+      return "";
+    }
+    const previousPrice = Number(history.previousPrice);
+    const currentPrice = Number(history.price);
+    const direction = Number(history.direction) || 0;
+    const changePercent = Number.isFinite(previousPrice) && previousPrice > 0
+      ? ((currentPrice - previousPrice) / previousPrice) * 100
+      : 0;
+    const trendClass = direction > 0
+      ? "quote-trend-up"
+      : direction < 0
+        ? "quote-trend-down"
+        : "quote-trend-flat";
+    const symbol = direction > 0 ? "↑" : direction < 0 ? "↓" : "→";
+    const label = direction > 0
+      ? "Increased"
+      : direction < 0
+        ? "Decreased"
+        : "Unchanged";
+    return `
+      <span
+        class="quote-trend ${trendClass}"
+        title="${escapeHtml(`${label} ${formatNumber(Math.abs(changePercent), 2)}% since the previous distinct quote`)}"
+        aria-label="${escapeHtml(`${label} ${formatNumber(Math.abs(changePercent), 2)} percent since the previous distinct quote`)}"
+      >${symbol} ${formatNumber(Math.abs(changePercent), 2)}%</span>
+    `;
   }
 
   function updateStorageUi(status) {
@@ -441,6 +664,10 @@
       preferences: {
         ...(nextPortfolio.preferences || {}),
         dashboardCurrency: app.selectedCurrency,
+      },
+      quoteHistory: nextPortfolio.quoteHistory || {
+        checkedAt: null,
+        quotes: {},
       },
     };
 
@@ -561,6 +788,10 @@
     const summary = Logic.portfolioSummary(holdings, app.selectedCurrency);
     const currency = app.selectedCurrency;
     const hasMarketValue = summary.pricedCount > 0;
+    const automaticQuoteCount = summary.holdings.filter(
+      (holding) => holding.quote && holding.quote.source === "published",
+    ).length;
+    const manualQuoteCount = summary.pricedCount - automaticQuoteCount;
 
     $("metric-market-value").textContent = hasMarketValue
       ? formatMoney(summary.marketValue, currency)
@@ -568,7 +799,7 @@
     $("metric-market-note").textContent = summary.holdingCount === 0
       ? "Add a quote to value your holdings."
       : hasMarketValue
-        ? `${summary.pricedCount} of ${summary.holdingCount} positions priced manually.`
+        ? `${summary.pricedCount} of ${summary.holdingCount} positions priced (${automaticQuoteCount} auto, ${manualQuoteCount} manual).`
         : "No current quote has been added.";
 
     $("metric-invested").textContent = formatMoney(summary.investedCapital, currency);
@@ -676,9 +907,12 @@
               : formatMoney(holding.currentValue, holding.currency)}</small>
           </div>
           <div class="holding-cell" data-label="Current quote">
-            <strong>${holding.currentQuote == null
-              ? "—"
-              : formatHoldingPrice(holding.currentQuote, holding.currency)}</strong>
+            <strong class="quote-value">
+              ${holding.currentQuote == null
+                ? "—"
+                : formatHoldingPrice(holding.currentQuote, holding.currency)}
+              ${quoteTrendMarkup(holding)}
+            </strong>
             <small>${escapeHtml(quoteSubtext)}</small>
           </div>
           <div class="holding-cell holding-return ${returnClass}" data-label="Return">
@@ -1117,6 +1351,16 @@
       return;
     }
 
+    const identifierConflicts = Logic.findIdentifierConflicts(
+      candidate,
+      app.portfolio.transactions,
+      app.editingTransactionId,
+    );
+    if (identifierConflicts.length) {
+      openIdentifierConflictDialog(candidate, identifierConflicts);
+      return;
+    }
+
     const near = Logic.findNearDuplicates(
       candidate,
       app.portfolio.transactions,
@@ -1170,6 +1414,14 @@
     if (!$("duplicate-dialog").open) {
       $("duplicate-dialog").showModal();
     }
+  }
+
+  function openIdentifierConflictDialog(candidate, matches) {
+    openDuplicateDialog(candidate, matches, false);
+    $("duplicate-dialog-eyebrow").textContent = "Identifier conflict blocked";
+    $("duplicate-dialog-title").textContent = "This ISIN already belongs to another instrument";
+    $("duplicate-dialog-message").textContent = "The entered ISIN is already attached to a materially different company name. Correct the ISIN or company before saving.";
+    $("duplicate-dialog-footnote").textContent = "Identifier conflicts are not imported or saved because they would merge unrelated holdings.";
   }
 
   async function overrideNearDuplicate() {
@@ -1700,6 +1952,10 @@
       if (exact.length) {
         return { transaction, disposition: "exact", matches: exact };
       }
+      const conflicts = Logic.findIdentifierConflicts(transaction, comparison);
+      if (conflicts.length) {
+        return { transaction, disposition: "conflict", matches: conflicts };
+      }
       const near = Logic.findNearDuplicates(transaction, comparison);
       comparison.push(transaction);
       return { transaction, disposition: near.length ? "near" : "new", matches: near };
@@ -1717,6 +1973,7 @@
       exactCount: items.filter((item) => item.disposition === "exact").length,
       nearCount: items.filter((item) => item.disposition === "near").length,
       newCount: items.filter((item) => item.disposition === "new").length,
+      conflictCount: items.filter((item) => item.disposition === "conflict").length,
     };
   }
 
@@ -1732,16 +1989,23 @@
         <div class="import-count"><strong>${importCount}</strong><span>To import</span></div>
         <div class="import-count"><strong>${plan.exactCount}</strong><span>Exact duplicates</span></div>
         <div class="import-count"><strong>${plan.nearCount}</strong><span>Likely near-duplicates</span></div>
+        <div class="import-count"><strong>${plan.conflictCount}</strong><span>Identifier conflicts</span></div>
       </div>
       <p class="import-note">
         ${plan.quoteUpdates.length} newer ${
           plan.quoteUpdates.length === 1 ? "quote is" : "quotes are"
         } ready to merge. Newer local quotes are preserved.
-        Exact duplicates are always skipped.
+        Exact duplicates and identifier conflicts are always skipped.
       </p>
       ${plan.nearCount ? `
         <p class="import-note">
           Likely matches are skipped unless you explicitly select the override below.
+        </p>
+      ` : ""}
+      ${plan.conflictCount ? `
+        <p class="import-note">
+          Identifier conflicts are blocked because their ISIN is already assigned to a materially
+          different company. Correct those records before importing.
         </p>
       ` : ""}
     `;
@@ -1837,6 +2101,7 @@
     $("refresh-quotes-button").addEventListener("click", () => {
       void refreshPublishedQuotes({ announce: true });
     });
+    $("quote-refresh-interval").addEventListener("change", updateQuoteRefreshInterval);
 
     $("export-button").addEventListener("click", exportBackup);
     $("import-button").addEventListener("click", () => $("backup-file-input").click());
@@ -1937,7 +2202,13 @@
     if (window.location.hash === "#transactions") {
       setView("transactions");
     }
+    scheduleQuoteRefresh();
     void refreshPublishedQuotes();
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        void refreshPublishedQuotes();
+      }
+    });
   }
 
   document.addEventListener("DOMContentLoaded", boot);

@@ -64,6 +64,10 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   [`quotes.json`](quotes.json). GBP pence/FX normalization is tested explicitly.
 - The feed is refreshed by [`.github/workflows/quotes.yml`](.github/workflows/quotes.yml) at 21:30 UTC
   on weekdays and through manual workflow dispatch. It commits only the public price snapshot.
+- While the app is open, it checks `quotes.json` every **5 minutes** by default. The interval can be
+  changed to 5, 10, 30, or 60 minutes and is stored with the local preferences.
+- The browser keeps the latest and previous distinct published prices in IndexedDB. Holdings show a
+  green `↑`, red `↓`, or orange `→` with the percentage change from the prior published snapshot.
 - Automatic quote timestamps and stale states are shown in the dashboard. A refresh failure keeps the
   previous quote only when one exists and labels it stale.
 - A locally saved manual quote always takes precedence. The holding dialog can return that instrument
@@ -100,9 +104,11 @@ part of the trusted example set while normal user-entry duplicate checks remain 
 - `node --check logic.js`
 - `node --check storage.js`
 - `node --check app.js`
-- `node tests.js` — **11 focused tests passed**
+- `node tests.js` — **14 focused tests passed**
   - normalized exact fingerprints and edit exclusion
   - exact and near-duplicate boundaries
+  - same-ISIN/company conflict detection
+  - EUR settlement with independent market currency
   - buy/sell totals
   - weighted average and all-in break-even
   - partial-sell basis
@@ -127,6 +133,8 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - near duplicate exposed the explicit override and did not save automatically
   - validation displayed field-level errors without changing the count
   - holding detail rendered six native SVG chart points and updated on quote save
+  - the open app polled the published snapshot, showed the orange first-load baseline, a green 1%
+    increase, and a red 2% decrease, and retained the selected 10-minute cadence across reload
   - JSON export contained 3 transactions and 1 quote; importing the same backup skipped all
     3 exact duplicates and disabled the import action
   - an imported AMD holding immediately used the published EUR quote, a saved manual override

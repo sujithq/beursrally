@@ -236,9 +236,20 @@
                 <svg aria-hidden="true"><use href="#icon-info"/></svg>
                 <div class="quote-feed-copy">
                   <p id="quote-feed-status">Checking published market quotes…</p>
-                  <button class="text-button quote-refresh-button" type="button" id="refresh-quotes-button">
-                    Refresh prices
-                  </button>
+                  <div class="quote-feed-actions">
+                    <label class="quote-refresh-control" for="quote-refresh-interval">
+                      <span>Check</span>
+                      <select id="quote-refresh-interval" aria-label="Quote refresh interval">
+                        <option value="5">Every 5 min</option>
+                        <option value="10">Every 10 min</option>
+                        <option value="30">Every 30 min</option>
+                        <option value="60">Every hour</option>
+                      </select>
+                    </label>
+                    <button class="text-button quote-refresh-button" type="button" id="refresh-quotes-button">
+                      Refresh prices
+                    </button>
+                  </div>
                 </div>
               </div>
             </aside>

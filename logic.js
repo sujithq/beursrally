@@ -152,6 +152,60 @@
     return Boolean(leftTicker && rightTicker && leftTicker === rightTicker);
   }
 
+  function normalizedCompanyName(value) {
+    return cleanText(value)
+      .toLocaleLowerCase()
+      .replace(/\b(ucits|etf|usd|eur|gbp|acc|accumulation|dis|distribution|ord|ordinary|shs|shares|plc|inc|corp|co|nv|sa)\b/g, " ")
+      .replace(/[^a-z0-9]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function editDistance(left, right) {
+    const previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+    for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+      previous[0] = leftIndex;
+      let diagonal = leftIndex - 1;
+      for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+        const saved = previous[rightIndex];
+        previous[rightIndex] = Math.min(
+          previous[rightIndex] + 1,
+          previous[rightIndex - 1] + 1,
+          diagonal + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1),
+        );
+        diagonal = saved;
+      }
+    }
+    return previous[right.length];
+  }
+
+  function companiesLikelySame(left, right) {
+    const a = normalizedCompanyName(left);
+    const b = normalizedCompanyName(right);
+    if (!a || !b || a === b) {
+      return true;
+    }
+    const aTokens = new Set(a.split(" ").filter((token) => token.length > 2));
+    const bTokens = new Set(b.split(" ").filter((token) => token.length > 2));
+    if ([...aTokens].some((token) => bTokens.has(token))) {
+      return true;
+    }
+    const allowedDistance = Math.max(1, Math.floor(Math.max(a.length, b.length) * 0.15));
+    return editDistance(a, b) <= allowedDistance;
+  }
+
+  function findIdentifierConflicts(candidate, records, excludeId) {
+    const candidateIsin = normalizeIsin(candidate && candidate.isin);
+    if (!candidateIsin) {
+      return [];
+    }
+    return records.filter((record) => (
+      record.id !== excludeId &&
+      normalizeIsin(record.isin) === candidateIsin &&
+      !companiesLikelySame(candidate.company, record.company)
+    ));
+  }
+
   function isLikelyNearDuplicate(candidate, record) {
     if (transactionFingerprint(candidate) === transactionFingerprint(record)) {
       return false;
@@ -459,6 +513,7 @@
     findExactDuplicates,
     isLikelyNearDuplicate,
     findNearDuplicates,
+    findIdentifierConflicts,
     validateTransaction,
     validatePositionSequence,
     calculateHoldings,
