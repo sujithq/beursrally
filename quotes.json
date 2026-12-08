@@ -1,15 +1,15 @@
 {
   "version": 1,
   "status": "complete",
-  "checkedAt": "2026-12-08T10:06:12.590Z",
+  "checkedAt": "2026-12-08T10:09:53.825Z",
   "provider": {
     "name": "Yahoo Finance",
     "note": "Best-effort latest regular market value; not a real-time or guaranteed feed."
   },
   "targetCurrency": "EUR",
   "fx": {
-    "usdPerEur": 1.0854,
-    "eurPerGbp": 1.1972
+    "usdPerEur": 1.0853,
+    "eurPerGbp": 1.1975
   },
   "quotes": [
     {
@@ -17,13 +17,13 @@
       "name": "Akamai Technologies",
       "symbol": "AKAM",
       "provider": "Yahoo Finance chart API",
-      "price": 98.78385849,
+      "price": 98.79296047,
       "currency": "EUR",
       "sourcePrice": 107.22,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -31,13 +31,13 @@
       "name": "Kraft Heinz",
       "symbol": "KHC",
       "provider": "Yahoo Finance chart API",
-      "price": 23.65948038,
+      "price": 23.66166037,
       "currency": "EUR",
       "sourcePrice": 25.68,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:03.000Z",
       "exchange": "NYQ",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -45,13 +45,13 @@
       "name": "Microsoft",
       "symbol": "MSFT",
       "provider": "Yahoo Finance chart API",
-      "price": 422.48940483,
+      "price": 422.52833318,
       "currency": "EUR",
       "sourcePrice": 458.57,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -59,13 +59,13 @@
       "name": "NVIDIA",
       "symbol": "NVDA",
       "provider": "Yahoo Finance chart API",
-      "price": 120.57306062,
+      "price": 120.58417028,
       "currency": "EUR",
       "sourcePrice": 130.87,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:00.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -73,13 +73,13 @@
       "name": "Advanced Micro Devices",
       "symbol": "AMD",
       "provider": "Yahoo Finance chart API",
-      "price": 394.96038327,
+      "price": 394.99677509,
       "currency": "EUR",
       "sourcePrice": 428.69,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -93,7 +93,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T08:14:56.000Z",
       "exchange": "BRU",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -107,7 +107,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T09:47:50.000Z",
       "exchange": "BRU",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -115,13 +115,13 @@
       "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
       "symbol": "IWDA.AS",
       "provider": "Yahoo Finance chart API",
-      "price": 128.54,
+      "price": 128.46,
       "currency": "EUR",
-      "sourcePrice": 128.54,
+      "sourcePrice": 128.46,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T09:51:07.000Z",
+      "asOf": "2026-12-08T09:54:51.000Z",
       "exchange": "AMS",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -129,13 +129,13 @@
       "name": "iShares MSCI EM ex China UCITS ETF USD Acc",
       "symbol": "EXCH.AS",
       "provider": "Yahoo Finance chart API",
-      "price": 7.59904183,
+      "price": 7.59974201,
       "currency": "EUR",
       "sourcePrice": 8.248,
       "sourceCurrency": "USD",
       "asOf": "2026-12-08T09:16:55.000Z",
       "exchange": "AMS",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -149,7 +149,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T09:45:17.000Z",
       "exchange": "STU",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -163,7 +163,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T07:07:21.000Z",
       "exchange": "MUN",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     },
     {
@@ -171,13 +171,13 @@
       "name": "Vanguard S&P 500 UCITS ETF USD Dis",
       "symbol": "VUSA.DE",
       "provider": "Yahoo Finance chart API",
-      "price": 126.92,
+      "price": 126.91,
       "currency": "EUR",
-      "sourcePrice": 126.92,
+      "sourcePrice": 126.91,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T09:51:04.000Z",
+      "asOf": "2026-12-08T09:52:21.000Z",
       "exchange": "GER",
-      "fetchedAt": "2026-12-08T10:06:12.590Z",
+      "fetchedAt": "2026-12-08T10:09:53.825Z",
       "stale": false
     }
   ],
