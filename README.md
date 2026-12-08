@@ -28,9 +28,9 @@ all local scripts loaded under `file:`.
 ## What is included
 
 - Create, edit, and delete buy/sell transactions with instrument name, ticker, ISIN, execution
-  timestamp, status, quantity, unit price, fees, currency, and computed cash total.
-- EUR is the default entry currency; USD, GBP, CHF, CAD, AUD, JPY, DKK, SEK, NOK, PLN, and HKD are
-  available. Imported three-letter currencies also remain editable.
+  timestamp, status, quantity, EUR unit cost, EUR fees, market currency, and computed cash total.
+- EUR is the portfolio settlement currency for unit cost and fees. USD, GBP, CHF, CAD, AUD, JPY,
+  DKK, SEK, NOK, PLN, and HKD remain available as the instrument's market/quote currency.
 - A normalized fingerprint blocks exact duplicates across instrument identifier, timestamp, side,
   quantity, unit price, fees, and currency. The matching stored record is displayed.
 - Likely near-duplicates require a deliberate override. The same protection is available during JSON
@@ -78,8 +78,12 @@ add its verified symbol to `quote-sources.json`; otherwise the holding remains m
 ## Calculation model
 
 - Only `executed` transactions affect open holdings.
-- Transaction currencies remain isolated. Published market prices are converted to EUR before
-  storage, so USD quotes can be compared with EUR investment totals without mixing raw currencies.
+- A transaction's `currency` identifies the instrument's market/quote currency. `unitPrice`,
+  `fees`, `settlementCurrency`, and `feesCurrency` are EUR settlement values; both currency fields
+  default to EUR during legacy import, so the supplied USD-market/EUR-settlement exports retain their
+  original invested capital.
+- Holdings are grouped by ISIN and settlement currency. Published market prices are converted to EUR
+  before use, so USD quotes can be compared with EUR investment totals without mixing raw values.
 - Average buy price is gross purchase basis divided by remaining shares, excluding fees.
 - All-in break-even includes remaining proportional purchase fees.
 - A sell proportionally reduces remaining gross and fee basis. Its own sell fee reduces net proceeds

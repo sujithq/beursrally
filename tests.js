@@ -107,6 +107,30 @@ test("does not flag different currencies or opposite sides as duplicates", () =>
   );
 });
 
+test("defaults fees and investment basis to EUR settlement while retaining market currency", () => {
+  const validation = Logic.validateTransaction(transaction({
+    currency: "USD",
+    unitPrice: 83.07,
+    fees: 5.29,
+  }));
+  const record = transaction({
+    currency: "USD",
+    quantity: 1,
+    unitPrice: 83.07,
+    fees: 5.29,
+  });
+  const holding = Logic.calculateHoldings([record])[0];
+
+  assert.strictEqual(validation.valid, true);
+  assert.strictEqual(validation.normalized.currency, "USD");
+  assert.strictEqual(validation.normalized.settlementCurrency, "EUR");
+  assert.strictEqual(validation.normalized.feesCurrency, "EUR");
+  assert.strictEqual(Logic.holdingKey(record), "ISIN:US00971T1016::EUR");
+  assert.strictEqual(holding.currency, "EUR");
+  assert.strictEqual(holding.marketCurrency, "USD");
+  closeTo(holding.investedCapital, 88.36);
+});
+
 test("computes buy and sell transaction totals", () => {
   assert.deepStrictEqual(
     Logic.transactionTotal(transaction({ quantity: 2.5, unitPrice: 9.99, fees: 1.25 })),
@@ -170,17 +194,43 @@ test("excludes pending and cancelled records from holdings", () => {
   assert.strictEqual(holdings[0].shares, 2);
 });
 
-test("keeps currencies separate instead of adding them together", () => {
+test("groups market currencies by their explicit settlement currency", () => {
   const records = [
     transaction({ id: "eur", currency: "EUR", quantity: 2 }),
-    transaction({ id: "usd", currency: "USD", quantity: 3 }),
+    transaction({
+      id: "usd-settled-eur",
+      currency: "USD",
+      quantity: 3,
+      settlementCurrency: "EUR",
+      feesCurrency: "EUR",
+    }),
   ];
   const holdings = Logic.calculateHoldings(records);
 
-  assert.strictEqual(holdings.length, 2);
-  assert.strictEqual(Logic.portfolioSummary(holdings, "EUR").holdings[0].shares, 2);
-  assert.strictEqual(Logic.portfolioSummary(holdings, "USD").holdings[0].shares, 3);
+  assert.strictEqual(holdings.length, 1);
+  assert.strictEqual(holdings[0].currency, "EUR");
+  assert.strictEqual(holdings[0].shares, 5);
+  assert.strictEqual(holdings[0].marketCurrency, "USD");
+  assert.strictEqual(Logic.portfolioSummary(holdings, "EUR").holdings[0].shares, 5);
   assert.strictEqual(Logic.portfolioSummary(holdings, "GBP").investedCapital, 0);
+});
+
+test("rejects non-EUR fee or settlement currencies", () => {
+  const invalidFees = Logic.validateTransaction(transaction({
+    currency: "USD",
+    settlementCurrency: "EUR",
+    feesCurrency: "USD",
+  }));
+  const invalidSettlement = Logic.validateTransaction(transaction({
+    currency: "USD",
+    settlementCurrency: "USD",
+    feesCurrency: "EUR",
+  }));
+
+  assert.strictEqual(invalidFees.valid, false);
+  assert.strictEqual(invalidSettlement.valid, false);
+  assert.match(invalidFees.errors.feesCurrency, /EUR/);
+  assert.match(invalidSettlement.errors.settlementCurrency, /EUR/);
 });
 
 test("blocks an executed sale that exceeds available shares", () => {

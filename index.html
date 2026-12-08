@@ -306,7 +306,7 @@
                 </select>
               </label>
               <label>
-                <span class="sr-only">Currency</span>
+                <span class="sr-only">Market currency</span>
                 <select id="transaction-currency-filter">
                   <option value="all">All currencies</option>
                 </select>
@@ -405,12 +405,12 @@
               <small class="field-error" data-error-for="quantity"></small>
             </label>
             <label class="field">
-              <span>Unit price</span>
+              <span>Unit cost (EUR)</span>
               <input id="transaction-price" name="unitPrice" type="number" inputmode="decimal" min="0" step="any" required>
               <small class="field-error" data-error-for="unitPrice"></small>
             </label>
             <label class="field">
-              <span>Currency</span>
+              <span>Market currency</span>
               <select id="transaction-currency" name="currency">
                 <option value="EUR">EUR — Euro</option>
                 <option value="USD">USD — US dollar</option>
@@ -428,7 +428,7 @@
               <small class="field-error" data-error-for="currency"></small>
             </label>
             <label class="field">
-              <span>Fees</span>
+              <span>Fees (EUR)</span>
               <input id="transaction-fees" name="fees" type="number" inputmode="decimal" min="0" step="any" value="0" required>
               <small class="field-error" data-error-for="fees"></small>
             </label>
@@ -436,11 +436,11 @@
           <div class="computed-total" aria-live="polite">
             <div>
               <span>Computed transaction total</span>
-              <small id="total-calculation">Quantity × unit price + fees</small>
+              <small id="total-calculation">Quantity × EUR unit cost + EUR fees</small>
             </div>
             <strong id="computed-transaction-total">€0.00</strong>
           </div>
-          <p class="form-note">All fields use one transaction currency. Currency conversion is intentionally not performed.</p>
+          <p class="form-note">Enter the broker's EUR-settled unit cost and fees. Market currency identifies the security's quote currency; scheduled quotes are converted back to EUR.</p>
         </fieldset>
       </div>
       <div class="modal-footer">

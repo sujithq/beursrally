@@ -208,6 +208,8 @@
       unitPrice: raw.unitPrice,
       fees: raw.fees,
       currency: Logic.normalizeCurrency(raw.currency),
+      settlementCurrency: raw.settlementCurrency,
+      feesCurrency: raw.feesCurrency,
       source: raw.source === "example" ? "example" : "user",
       createdAt: raw.createdAt || new Date().toISOString(),
       updatedAt: raw.updatedAt || null,
@@ -502,15 +504,23 @@
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function availableCurrencies() {
+  function availableSettlementCurrencies() {
     const currencies = new Set(["EUR"]);
-    app.portfolio.transactions.forEach((transaction) => currencies.add(transaction.currency));
+    app.portfolio.transactions.forEach((transaction) => {
+      currencies.add(Logic.settlementCurrency(transaction));
+    });
     Object.values(app.portfolio.quotes).forEach((quote) => currencies.add(quote.currency));
     return [...currencies].filter(Boolean).sort();
   }
 
+  function availableMarketCurrencies() {
+    const currencies = new Set(["EUR"]);
+    app.portfolio.transactions.forEach((transaction) => currencies.add(transaction.currency));
+    return [...currencies].filter(Boolean).sort();
+  }
+
   function ensureSelectedCurrency(holdings) {
-    const available = availableCurrencies();
+    const available = availableSettlementCurrencies();
     const activeCurrencies = new Set(holdings.map((holding) => holding.currency));
     if (activeCurrencies.has(app.selectedCurrency) || available.length === 0) {
       return;
@@ -523,9 +533,10 @@
   }
 
   function renderCurrencyControls() {
-    const currencies = availableCurrencies();
+    const settlementCurrencies = availableSettlementCurrencies();
+    const marketCurrencies = availableMarketCurrencies();
     const dashboardCurrency = $("dashboard-currency");
-    dashboardCurrency.innerHTML = currencies
+    dashboardCurrency.innerHTML = settlementCurrencies
       .map((currency) => `<option value="${escapeHtml(currency)}">${escapeHtml(currency)}</option>`)
       .join("");
     dashboardCurrency.value = app.selectedCurrency;
@@ -534,11 +545,11 @@
     const currentFilter = transactionCurrency.value || "all";
     transactionCurrency.innerHTML = [
       '<option value="all">All currencies</option>',
-      ...currencies.map(
+      ...marketCurrencies.map(
         (currency) => `<option value="${escapeHtml(currency)}">${escapeHtml(currency)}</option>`,
       ),
     ].join("");
-    if (currencies.includes(currentFilter) || currentFilter === "all") {
+    if (marketCurrencies.includes(currentFilter) || currentFilter === "all") {
       transactionCurrency.value = currentFilter;
     }
   }
@@ -635,6 +646,10 @@
         : holding.quote.source === "published"
           ? `${holding.quote.stale ? "Auto stale" : "Auto"} · ${formatDate(quoteDate)}`
           : `Manual · ${formatDate(quoteDate)}`;
+      const marketLabel = holding.marketCurrency &&
+        holding.marketCurrency !== holding.currency
+        ? `${holding.marketCurrency} market · ${holding.currency}`
+        : holding.currency;
       return `
         <article class="holding-row" role="listitem" data-holding-key="${escapeHtml(holding.key)}">
           <div class="holding-identity">
@@ -643,7 +658,7 @@
             )}</span>
             <span>
               <strong title="${escapeHtml(holding.company)}">${escapeHtml(holding.company)}</strong>
-              <small>${escapeHtml(holding.ticker || holding.isin)} · ${escapeHtml(holding.currency)}</small>
+              <small>${escapeHtml(holding.ticker || holding.isin)} · ${escapeHtml(marketLabel)}</small>
             </span>
           </div>
           <div class="holding-cell" data-label="Shares">
@@ -751,6 +766,7 @@
       <div class="recent-list">
         ${records.map((transaction) => {
           const total = Logic.transactionTotal(transaction);
+          const settlement = Logic.settlementCurrency(transaction);
           return `
             <article class="recent-row">
               <div class="recent-identity">
@@ -771,12 +787,15 @@
               <span class="recent-cell">
                 <strong>${formatNumber(transaction.quantity)} × ${formatPrice(
                   transaction.unitPrice,
-                  transaction.currency,
+                  settlement,
                 )}</strong>
-                Fees ${formatMoney(transaction.fees, transaction.currency)}
+                Market ${escapeHtml(transaction.currency)} · Fees ${formatMoney(
+                  transaction.fees,
+                  Logic.feesCurrency(transaction),
+                )}
               </span>
               <span class="recent-cell">
-                <strong>${formatMoney(total.cash, transaction.currency)}</strong>
+                <strong>${formatMoney(total.cash, settlement)}</strong>
                 ${transaction.side === "sell" ? "Net proceeds" : "Cash total"}
               </span>
             </article>
@@ -828,6 +847,7 @@
       <div class="transaction-list">
         ${filtered.map((transaction) => {
           const total = Logic.transactionTotal(transaction);
+          const settlement = Logic.settlementCurrency(transaction);
           const isHighlighted = transaction.id === app.highlightedTransactionId;
           const sourceBadge = transaction.source === "example"
             ? '<span class="source-badge">Example</span>'
@@ -863,12 +883,15 @@
               <div class="transaction-amount">
                 <strong>${formatNumber(transaction.quantity)} × ${formatPrice(
                   transaction.unitPrice,
-                  transaction.currency,
+                  settlement,
                 )}</strong>
-                <small>Fees ${formatMoney(transaction.fees, transaction.currency)}</small>
+                <small>Market ${escapeHtml(transaction.currency)} · Fees ${formatMoney(
+                  transaction.fees,
+                  Logic.feesCurrency(transaction),
+                )}</small>
               </div>
               <div class="transaction-amount">
-                <strong>${formatMoney(total.cash, transaction.currency)}</strong>
+                <strong>${formatMoney(total.cash, settlement)}</strong>
                 <small>${transaction.side === "sell" ? "Net proceeds" : "Transaction total"}</small>
               </div>
               <div class="transaction-actions">
@@ -1013,6 +1036,8 @@
       unitPrice: form.elements.unitPrice.value,
       fees: form.elements.fees.value,
       currency: form.elements.currency.value,
+      settlementCurrency: "EUR",
+      feesCurrency: "EUR",
       source: "user",
       createdAt: existing ? existing.createdAt : new Date().toISOString(),
       updatedAt: new Date().toISOString(),
@@ -1025,14 +1050,15 @@
     const price = Number(form.elements.unitPrice.value);
     const fees = Number(form.elements.fees.value);
     const side = form.elements.side.value;
-    const currency = form.elements.currency.value || "EUR";
+    const currency = "EUR";
+    const marketCurrency = form.elements.currency.value || "EUR";
     if ([quantity, price, fees].every(Number.isFinite) && quantity >= 0 && price >= 0 && fees >= 0) {
       const cash = side === "sell" ? quantity * price - fees : quantity * price + fees;
       $("computed-transaction-total").textContent = formatMoney(cash, currency);
       $("total-calculation").textContent = `${formatNumber(quantity)} × ${formatPrice(
         price,
         currency,
-      )} ${side === "sell" ? "− fees" : "+ fees"}`;
+      )} ${side === "sell" ? "− EUR fees" : "+ EUR fees"} · ${escapeHtml(marketCurrency)} market`;
     } else {
       $("computed-transaction-total").textContent = formatMoney(0, currency);
       $("total-calculation").textContent = "Enter quantity, unit price, and fees.";
@@ -1114,10 +1140,11 @@
       ? "This looks similar to an existing entry"
       : "This transaction already exists";
     $("duplicate-dialog-message").textContent = isNear
-      ? "The instrument, side, currency, date, and trade amounts are close. Review the matching record before deciding."
-      : "The normalized instrument, execution time, side, quantity, price, fees, and currency exactly match this record.";
+      ? "The instrument, side, market currency, date, and EUR settlement amounts are close. Review the matching record before deciding."
+      : "The normalized instrument, execution time, side, quantity, EUR unit cost, EUR fees, and market currency exactly match this record.";
     $("duplicate-records").innerHTML = matches.map((record) => {
       const total = Logic.transactionTotal(record);
+      const settlement = Logic.settlementCurrency(record);
       return `
         <article class="duplicate-record">
           <div>
@@ -1127,10 +1154,12 @@
             )}</p>
             <small>${escapeHtml(formatDateTime(record.executedAt))} · ${formatNumber(
               record.quantity,
-            )} × ${formatPrice(record.unitPrice, record.currency)} · ${capitalize(record.side)}</small>
+            )} × ${formatPrice(record.unitPrice, settlement)} · ${capitalize(record.side)} · ${
+              escapeHtml(record.currency)
+            } market</small>
           </div>
-          <strong class="record-total">${formatMoney(total.cash, record.currency)}</strong>
-          <small>Fees ${formatMoney(record.fees, record.currency)} · ${capitalize(record.status)}</small>
+          <strong class="record-total">${formatMoney(total.cash, settlement)}</strong>
+          <small>Fees ${formatMoney(record.fees, Logic.feesCurrency(record))} · ${capitalize(record.status)}</small>
         </article>
       `;
     }).join("");
@@ -1437,6 +1466,7 @@
     }
     app.pendingDeleteId = id;
     const total = Logic.transactionTotal(transaction);
+    const settlement = Logic.settlementCurrency(transaction);
     $("delete-record-summary").innerHTML = `
       <article class="duplicate-record">
         <div>
@@ -1444,10 +1474,12 @@
           <p>${escapeHtml(formatDateTime(transaction.executedAt))}</p>
           <small>${formatNumber(transaction.quantity)} × ${formatPrice(
             transaction.unitPrice,
-            transaction.currency,
-          )} · Fees ${formatMoney(transaction.fees, transaction.currency)}</small>
+            settlement,
+          )} · Fees ${formatMoney(transaction.fees, Logic.feesCurrency(transaction))} · ${
+            escapeHtml(transaction.currency)
+          } market</small>
         </div>
-        <strong class="record-total">${formatMoney(total.cash, transaction.currency)}</strong>
+        <strong class="record-total">${formatMoney(total.cash, settlement)}</strong>
       </article>
     `;
     $("delete-dialog").showModal();
@@ -1484,6 +1516,8 @@
       side: "buy",
       status: "executed",
       currency: "EUR",
+      settlementCurrency: "EUR",
+      feesCurrency: "EUR",
       source: "example",
       updatedAt: now,
       createdAt: now,

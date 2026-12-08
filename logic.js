@@ -28,6 +28,14 @@
     return cleanText(value).toUpperCase().replace(/\s+/g, "");
   }
 
+  function settlementCurrency(transaction) {
+    return normalizeCurrency(transaction && transaction.settlementCurrency) || "EUR";
+  }
+
+  function feesCurrency(transaction) {
+    return normalizeCurrency(transaction && transaction.feesCurrency) || "EUR";
+  }
+
   function instrumentIdentifier(transaction) {
     const isin = normalizeIsin(transaction && transaction.isin);
     if (isin) {
@@ -39,7 +47,7 @@
   }
 
   function holdingKey(transaction) {
-    return `${instrumentIdentifier(transaction)}::${normalizeCurrency(transaction.currency)}`;
+    return `${instrumentIdentifier(transaction)}::${settlementCurrency(transaction)}`;
   }
 
   function canonicalDatetime(value) {
@@ -91,6 +99,8 @@
       normalizeDecimal(transaction.unitPrice),
       normalizeDecimal(transaction.fees),
       normalizeCurrency(transaction.currency),
+      feesCurrency(transaction),
+      settlementCurrency(transaction),
     ]);
   }
 
@@ -198,6 +208,8 @@
     const side = cleanText(transaction.side).toLowerCase();
     const status = cleanText(transaction.status).toLowerCase();
     const currency = normalizeCurrency(transaction.currency);
+    const feeCurrency = feesCurrency(transaction);
+    const settlement = settlementCurrency(transaction);
     const quantity = numberValue(transaction.quantity);
     const unitPrice = numberValue(transaction.unitPrice);
     const fees = numberValue(transaction.fees);
@@ -232,6 +244,15 @@
     if (!/^[A-Z]{3}$/.test(currency)) {
       errors.currency = "Choose a three-letter currency.";
     }
+    if (!/^[A-Z]{3}$/.test(feeCurrency)) {
+      errors.feesCurrency = "Choose a valid fee currency.";
+    }
+    if (settlement !== "EUR") {
+      errors.settlementCurrency = "Unit cost must be valued in EUR.";
+    }
+    if (feeCurrency !== "EUR") {
+      errors.feesCurrency = "Fees must be entered in EUR.";
+    }
 
     return {
       valid: Object.keys(errors).length === 0,
@@ -247,6 +268,8 @@
         unitPrice,
         fees,
         currency,
+        feesCurrency: feeCurrency,
+        settlementCurrency: settlement,
       },
     };
   }
@@ -342,7 +365,8 @@
         company: latest.company,
         ticker: latest.ticker,
         isin: latest.isin,
-        currency: latest.currency,
+        marketCurrency: latest.currency,
+        currency: settlementCurrency(latest),
         shares: state.shares,
         averageBuyPrice: state.shares ? state.grossBasis / state.shares : 0,
         breakEven: state.shares ? investedCapital / state.shares : 0,
@@ -423,6 +447,8 @@
     normalizeCurrency,
     normalizeIsin,
     normalizeTicker,
+    settlementCurrency,
+    feesCurrency,
     instrumentIdentifier,
     holdingKey,
     canonicalDatetime,
