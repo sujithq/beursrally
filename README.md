@@ -65,8 +65,9 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   prices from the keyless Yahoo Finance chart endpoint, converts USD prices to EUR, and writes
   [`quotes.json`](quotes.json). GBP pence/FX normalization is tested explicitly.
 - The feed is refreshed by [`.github/workflows/quotes.yml`](.github/workflows/quotes.yml) every
-  **5 minutes from 08:00 through 21:55 UTC on weekdays** and through manual workflow dispatch. The
-  publisher writes and deploys only when a quote value, stale state, or error set changes. Repeated
+  **5 minutes during 09:00–17:30 Europe/Brussels on weekdays** and through manual workflow dispatch.
+  A Brussels-time guard handles CET/CEST. The publisher writes and deploys only when a quote value,
+  stale state, or error set changes. Repeated
   checks do not rewrite `checkedAt`, `fetchedAt`, or `asOf`; those file dates move only with a
   materially changed snapshot.
 - While the app is open, it checks `quotes.json` every **5 minutes** by default. The interval can be

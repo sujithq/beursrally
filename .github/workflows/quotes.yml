@@ -2,10 +2,7 @@ name: Refresh market quotes
 
 on:
   schedule:
-    - cron: "*/5 9-16 * * 1-5"
-      timezone: "Europe/Brussels"
-    - cron: "0-30/5 17 * * 1-5"
-      timezone: "Europe/Brussels"
+    - cron: "*/5 7-17 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -25,18 +22,36 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
+      - name: Check Brussels market window
+        id: market_window
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          local_time=$(TZ=Europe/Brussels date +%H%M)
+          if [ "$local_time" -ge 900 ] && [ "$local_time" -le 1730 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out
+        if: steps.market_window.outputs.run == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Node
+        if: steps.market_window.outputs.run == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: Refresh quotes
+        if: steps.market_window.outputs.run == 'true'
         run: node scripts/update-quotes.mjs
 
       - name: Commit published quotes
+        if: steps.market_window.outputs.run == 'true'
         id: publish_quote
         run: |
           if git diff --quiet -- quotes.json; then
@@ -52,20 +67,20 @@ jobs:
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Configure Pages
-        if: steps.publish_quote.outputs.changed == 'true'
+        if: steps.market_window.outputs.run == 'true' && steps.publish_quote.outputs.changed == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        if: steps.publish_quote.outputs.changed == 'true'
+        if: steps.market_window.outputs.run == 'true' && steps.publish_quote.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: .
 
       - name: Wait for artifact propagation
-        if: steps.publish_quote.outputs.changed == 'true'
+        if: steps.market_window.outputs.run == 'true' && steps.publish_quote.outputs.changed == 'true'
         run: sleep 10
 
       - name: Deploy refreshed Pages
-        if: steps.publish_quote.outputs.changed == 'true'
+        if: steps.market_window.outputs.run == 'true' && steps.publish_quote.outputs.changed == 'true'
         id: deployment
         uses: actions/deploy-pages@v4

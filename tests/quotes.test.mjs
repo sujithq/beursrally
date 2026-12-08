@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   convertToEur,
+  extractYahooHistory,
   extractYahooQuote,
   lastFinite,
   quotesMateriallyChanged,
@@ -75,6 +76,29 @@ test("rejects conversion when the required FX rate is unavailable", () => {
 test("lastFinite ignores null and zero values", () => {
   assert.equal(lastFinite([null, 0, 12.5, null]), 12.5);
   assert.equal(lastFinite([null, 0]), null);
+});
+
+test("extracts daily historical closes in source currency", () => {
+  const history = extractYahooHistory({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "CYSE.L",
+          currency: "GBp",
+        },
+        timestamp: [1_767_000_000, 1_767_086_400],
+        indicators: {
+          quote: {
+            0: { close: [3935, null] },
+          },
+        },
+      }],
+    },
+  });
+
+  assert.equal(history.points.length, 1);
+  assert.equal(history.points[0].sourcePrice, 39.35);
+  assert.equal(history.points[0].sourceCurrency, "GBP");
 });
 
 test("ignores timestamp-only quote snapshot refreshes", () => {

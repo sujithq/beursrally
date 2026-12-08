@@ -36,6 +36,9 @@ jobs:
           node --check logic.js
           node --check storage.js
           node --check app.js
+          node --check scripts/quote-utils.mjs
+          node --check scripts/update-quotes.mjs
+          node --check scripts/update-market-history.mjs
           node tests.js
           node --test tests/quotes.test.mjs
 
