@@ -39,6 +39,8 @@ all local scripts loaded under `file:`.
   capital, current quote, current value, unrealized amount, and unrealized percent.
 - Every holding has an SVG performance chart comparing invested capital with market value at the
   latest effective quote.
+- Historical holding charts use daily EUR close data from **17 Nov 2026**, reconstruct shares and
+  invested capital from each transaction, and append one point per trading day.
 - Published prices load automatically from `quotes.json`; users can refresh them in the app and can
   still save or restore manual quotes per holding.
 - Search and filter transactions by text, side, status, and currency.
@@ -86,6 +88,16 @@ Provider: [Yahoo Finance](https://finance.yahoo.com/). This is a best-effort dat
 real-time, guaranteed, or independently verified market-data service. If a new instrument is added,
 add its verified symbol to `quote-sources.json`; otherwise the holding remains manual-quote only.
 
+## Daily market history
+
+- [`scripts/update-market-history.mjs`](scripts/update-market-history.mjs) performs the 17 Nov 2026
+  backfill once, then merges only new/revised daily closes.
+- [`.github/workflows/history.yml`](.github/workflows/history.yml) runs the history updater at
+  22:30 UTC on weekdays and redeploys only when `market-history.json` materially changes.
+- USD historical prices are converted with the matching historical EUR/USD value; EUR listings stay
+  in EUR. The chart filters the published series to the holding's first purchase date.
+- Symbols without usable daily history keep the existing current-quote/transaction fallback.
+
 ## Calculation model
 
 - Only `executed` transactions affect open holdings.
@@ -122,6 +134,7 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - pending/cancelled exclusion
   - currency separation
   - oversell rejection
+  - daily shares, invested capital, and market value reconstruction
   - quote-driven timeline values
 - `node --test tests/quotes.test.mjs` — **5 focused quote tests passed**
   - GBX/GBP normalization
@@ -140,6 +153,8 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - near duplicate exposed the explicit override and did not save automatically
   - validation displayed field-level errors without changing the count
   - holding detail rendered six native SVG chart points and updated on quote save
+  - an Akamai daily-history chart rendered 11 close dates from 20 Nov through 7 Dec and 22 chart
+    points for the invested/value lines
   - the open app polled the published snapshot, showed the orange first-load baseline, a green 1%
     increase, and a red 2% decrease, and retained the selected 10-minute cadence across reload
   - JSON export contained 3 transactions and 1 quote; importing the same backup skipped all

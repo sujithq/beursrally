@@ -1,5 +1,14 @@
 const FINITE_PRICE_EPSILON = 1e-12;
 
+function normalizeMarketCurrency(currency, price) {
+  const raw = String(currency || "");
+  const upper = raw.toUpperCase();
+  if (raw === "GBp" || upper === "GBX" || upper === "GBPX") {
+    return { currency: "GBP", price: Number(price) / 100 };
+  }
+  return { currency: upper, price: Number(price) };
+}
+
 export function lastFinite(values) {
   if (!Array.isArray(values)) {
     return null;
@@ -37,13 +46,9 @@ export function extractYahooQuote(chartResponse) {
     throw new Error(`Yahoo Finance returned no market timestamp for ${meta.symbol || "unknown symbol"}`);
   }
 
-  const rawCurrency = String(meta.currency || "");
-  let currency = rawCurrency.toUpperCase();
-  let normalizedPrice = price;
-  if (rawCurrency === "GBp" || currency === "GBX" || currency === "GBPX") {
-    currency = "GBP";
-    normalizedPrice /= 100;
-  }
+  const normalized = normalizeMarketCurrency(meta.currency, price);
+  const currency = normalized.currency;
+  const normalizedPrice = normalized.price;
   if (!currency) {
     throw new Error(`Yahoo Finance returned no currency for ${meta.symbol || "unknown symbol"}`);
   }
@@ -55,6 +60,43 @@ export function extractYahooQuote(chartResponse) {
     asOf: new Date(asOfUnix * 1000).toISOString(),
     exchange: meta.exchangeName || "",
     instrumentType: meta.instrumentType || "",
+  };
+}
+
+export function extractYahooHistory(chartResponse) {
+  const result = chartResponse?.chart?.result?.[0];
+  if (!result?.meta) {
+    throw new Error(`Yahoo Finance returned no historical chart result: ${
+      chartResponse?.chart?.error?.description || "unknown error"
+    }`);
+  }
+  const timestamps = result.timestamp || [];
+  const closes = result.indicators?.quote?.[0]?.close || [];
+  const points = [];
+
+  timestamps.forEach((timestamp, index) => {
+    const close = Number(closes[index]);
+    if (!Number.isFinite(close) || close <= FINITE_PRICE_EPSILON) {
+      return;
+    }
+    const normalized = normalizeMarketCurrency(result.meta.currency, close);
+    points.push({
+      date: new Date(Number(timestamp) * 1000).toISOString().slice(0, 10),
+      sourcePrice: normalized.price,
+      sourceCurrency: normalized.currency,
+    });
+  });
+
+  if (!points.length) {
+    throw new Error(`Yahoo Finance returned no historical closes for ${
+      result.meta.symbol || "unknown symbol"
+    }`);
+  }
+
+  return {
+    symbol: result.meta.symbol,
+    sourceCurrency: points.at(-1).sourceCurrency,
+    points,
   };
 }
 

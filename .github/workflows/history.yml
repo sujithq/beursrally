@@ -1,0 +1,68 @@
+name: Append daily market history
+
+on:
+  schedule:
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: market-data-publication
+  cancel-in-progress: false
+
+jobs:
+  history:
+    name: Backfill and append
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Append daily history
+        run: node scripts/update-market-history.mjs
+
+      - name: Commit market history
+        id: publish_history
+        run: |
+          if git diff --quiet -- market-history.json; then
+            echo "market-history.json is unchanged"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add market-history.json
+          git commit -m "Append daily market history"
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Pages
+        if: steps.publish_history.outputs.changed == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        if: steps.publish_history.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Wait for artifact propagation
+        if: steps.publish_history.outputs.changed == 'true'
+        run: sleep 10
+
+      - name: Deploy refreshed Pages
+        if: steps.publish_history.outputs.changed == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4

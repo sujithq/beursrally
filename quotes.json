@@ -1,15 +1,15 @@
 {
   "version": 1,
   "status": "complete",
-  "checkedAt": "2026-12-08T13:04:13.563Z",
+  "checkedAt": "2026-12-08T13:33:03.589Z",
   "provider": {
     "name": "Yahoo Finance",
     "note": "Best-effort latest regular market value; not a real-time or guaranteed feed."
   },
   "targetCurrency": "EUR",
   "fx": {
-    "usdPerEur": 1.085,
-    "eurPerGbp": 1.1972
+    "usdPerEur": 1.0851,
+    "eurPerGbp": 1.1969
   },
   "quotes": [
     {
@@ -17,13 +17,13 @@
       "name": "Akamai Technologies",
       "symbol": "AKAM",
       "provider": "Yahoo Finance chart API",
-      "price": 98.8202765,
+      "price": 98.81116948,
       "currency": "EUR",
       "sourcePrice": 107.22,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -31,13 +31,13 @@
       "name": "Kraft Heinz",
       "symbol": "KHC",
       "provider": "Yahoo Finance chart API",
-      "price": 23.66820276,
+      "price": 23.66602156,
       "currency": "EUR",
       "sourcePrice": 25.68,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:03.000Z",
       "exchange": "NYQ",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -45,13 +45,13 @@
       "name": "Microsoft",
       "symbol": "MSFT",
       "provider": "Yahoo Finance chart API",
-      "price": 422.64516129,
+      "price": 422.60621141,
       "currency": "EUR",
       "sourcePrice": 458.57,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -59,13 +59,13 @@
       "name": "NVIDIA",
       "symbol": "NVDA",
       "provider": "Yahoo Finance chart API",
-      "price": 120.61751152,
+      "price": 120.60639572,
       "currency": "EUR",
       "sourcePrice": 130.87,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:00.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -73,13 +73,13 @@
       "name": "Advanced Micro Devices",
       "symbol": "AMD",
       "provider": "Yahoo Finance chart API",
-      "price": 395.10599078,
+      "price": 395.06957884,
       "currency": "EUR",
       "sourcePrice": 428.69,
       "sourceCurrency": "USD",
       "asOf": "2026-12-07T21:00:01.000Z",
       "exchange": "NMS",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -87,13 +87,13 @@
       "name": "Atenor",
       "symbol": "ATEB.BR",
       "provider": "Yahoo Finance chart API",
-      "price": 0.63,
+      "price": 0.61,
       "currency": "EUR",
-      "sourcePrice": 0.63,
+      "sourcePrice": 0.61,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T11:10:31.000Z",
+      "asOf": "2026-12-08T13:13:08.000Z",
       "exchange": "BRU",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -101,13 +101,13 @@
       "name": "Bpost",
       "symbol": "BPOST.BR",
       "provider": "Yahoo Finance chart API",
-      "price": 0.817,
+      "price": 0.818,
       "currency": "EUR",
-      "sourcePrice": 0.817,
+      "sourcePrice": 0.818,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T12:42:11.000Z",
+      "asOf": "2026-12-08T13:02:02.000Z",
       "exchange": "BRU",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -115,13 +115,13 @@
       "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
       "symbol": "IWDA.AS",
       "provider": "Yahoo Finance chart API",
-      "price": 128.58,
+      "price": 128.45,
       "currency": "EUR",
-      "sourcePrice": 128.58,
+      "sourcePrice": 128.45,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T12:49:00.000Z",
+      "asOf": "2026-12-08T13:17:21.000Z",
       "exchange": "AMS",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -129,27 +129,27 @@
       "name": "iShares MSCI EM ex China UCITS ETF USD Acc",
       "symbol": "EXCH.AS",
       "provider": "Yahoo Finance chart API",
-      "price": 7.58248848,
+      "price": 7.5817897,
       "currency": "EUR",
       "sourcePrice": 8.227,
       "sourceCurrency": "USD",
       "asOf": "2026-12-08T11:07:07.000Z",
       "exchange": "AMS",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
       "instrumentKey": "ISIN:IE00BLPK3577::EUR",
       "name": "WisdomTree Cybersecurity UCITS USD Acc ETF",
-      "symbol": "IE00BLPK3577.SG",
+      "symbol": "WCBR.MI",
       "provider": "Yahoo Finance chart API",
-      "price": 46.945,
+      "price": 46.905,
       "currency": "EUR",
-      "sourcePrice": 46.945,
+      "sourcePrice": 46.905,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T12:45:22.000Z",
-      "exchange": "STU",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "asOf": "2026-12-08T13:17:26.000Z",
+      "exchange": "MIL",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -163,7 +163,7 @@
       "sourceCurrency": "EUR",
       "asOf": "2026-12-08T07:07:21.000Z",
       "exchange": "MUN",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     },
     {
@@ -175,9 +175,9 @@
       "currency": "EUR",
       "sourcePrice": 126.94,
       "sourceCurrency": "EUR",
-      "asOf": "2026-12-08T12:42:26.000Z",
+      "asOf": "2026-12-08T13:11:21.000Z",
       "exchange": "GER",
-      "fetchedAt": "2026-12-08T13:04:13.563Z",
+      "fetchedAt": "2026-12-08T13:33:03.589Z",
       "stale": false
     }
   ],

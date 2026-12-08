@@ -14,8 +14,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: refresh-market-quotes
-  cancel-in-progress: true
+  group: market-data-publication
+  cancel-in-progress: false
 
 jobs:
   refresh:

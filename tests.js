@@ -292,6 +292,42 @@ test("blocks an executed sale that exceeds available shares", () => {
   assert.strictEqual(result.requested, 3);
 });
 
+test("reconstructs daily invested and market value from transaction history", () => {
+  const records = [
+    transaction({
+      id: "buy-1",
+      executedAt: "2026-01-01T10:00:00Z",
+      quantity: 2,
+      unitPrice: 10,
+      fees: 1,
+    }),
+    transaction({
+      id: "buy-2",
+      executedAt: "2026-01-03T10:00:00Z",
+      quantity: 3,
+      unitPrice: 14,
+      fees: 2,
+    }),
+  ];
+  const holding = Logic.calculateHoldings(records)[0];
+  const daily = Logic.holdingDailySeries(holding, [
+    { date: "2025-12-31", price: 9 },
+    { date: "2026-01-01", price: 11 },
+    { date: "2026-01-02", price: 12 },
+    { date: "2026-01-03", price: 12 },
+  ]);
+
+  assert.strictEqual(daily.length, 3);
+  assert.strictEqual(daily[0].date, "2026-01-01");
+  closeTo(daily[0].shares, 2);
+  closeTo(daily[0].investedCapital, 21);
+  closeTo(daily[0].marketValue, 22);
+  closeTo(daily[1].marketValue, 24);
+  closeTo(daily[2].shares, 5);
+  closeTo(daily[2].investedCapital, 65);
+  closeTo(daily[2].marketValue, 60);
+});
+
 test("builds a quote-driven evolution timeline", () => {
   const records = [
     transaction({ id: "buy-1", executedAt: "2026-01-01T10:00:00Z", quantity: 2, unitPrice: 10, fees: 1 }),

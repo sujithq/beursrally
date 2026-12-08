@@ -9,6 +9,7 @@
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
   const QUOTE_CHANGE_EPSILON = 1e-8;
   let quoteRefreshTimer = null;
+  let lastMarketHistoryFetch = 0;
 
   const app = {
     storage: new window.LocalPortfolioStorage(),
@@ -37,6 +38,12 @@
     highlightedTransactionId: null,
     storageMessage: "",
     publishedQuotes: {},
+    marketHistory: {
+      generatedAt: null,
+      series: {},
+      errors: [],
+      status: "idle",
+    },
     quoteFeed: {
       status: "loading",
       checkedAt: null,
@@ -576,6 +583,59 @@
     }
   }
 
+  async function refreshMarketHistory({ force = false } = {}) {
+    if (
+      !force &&
+      lastMarketHistoryFetch &&
+      Date.now() - lastMarketHistoryFetch < 60 * 60 * 1000
+    ) {
+      return true;
+    }
+    if (window.location.protocol === "file:") {
+      return false;
+    }
+
+    lastMarketHistoryFetch = Date.now();
+    try {
+      const response = await fetch(new URL("market-history.json", document.baseURI), {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) {
+        throw new Error(`Market history returned HTTP ${response.status}.`);
+      }
+      const payload = await response.json();
+      if (!payload.series || typeof payload.series !== "object") {
+        throw new Error("Market history has an invalid shape.");
+      }
+      app.marketHistory = {
+        generatedAt: payload.generatedAt || null,
+        series: payload.series,
+        errors: Array.isArray(payload.errors) ? payload.errors : [],
+        status: payload.status || "complete",
+      };
+      if (app.activeHoldingKey && $("holding-dialog").open) {
+        const holding = allHoldings().find((item) => item.key === app.activeHoldingKey);
+        if (holding) {
+          renderHoldingDialog(holding);
+        }
+      }
+      return true;
+    } catch (error) {
+      app.marketHistory.status = "unavailable";
+      console.warn("Market history unavailable:", error.message);
+      return false;
+    }
+  }
+
+  async function refreshPublishedMarketData({ announce = false } = {}) {
+    const [quoteResult] = await Promise.all([
+      refreshPublishedQuotes({ announce }),
+      refreshMarketHistory({ force: true }),
+    ]);
+    return quoteResult;
+  }
+
   function scheduleQuoteRefresh() {
     if (quoteRefreshTimer !== null) {
       window.clearInterval(quoteRefreshTimer);
@@ -591,6 +651,7 @@
     }
     quoteRefreshTimer = window.setInterval(() => {
       void refreshPublishedQuotes();
+      void refreshMarketHistory();
     }, minutes * 60 * 1000);
   }
 
@@ -1555,8 +1616,26 @@
     )).join(" ");
   }
 
+  function sampleChartSeries(points, maximum = 240) {
+    if (points.length <= maximum) {
+      return points;
+    }
+    const indexes = new Set();
+    for (let index = 0; index < maximum; index += 1) {
+      indexes.add(Math.round((index / (maximum - 1)) * (points.length - 1)));
+    }
+    return [...indexes].sort((a, b) => a - b).map((index) => points[index]);
+  }
+
   function renderHoldingChart(holding) {
-    const points = Logic.holdingTimeline(holding, holding.currentQuote);
+    const publishedHistory = app.marketHistory.series?.[holding.key]?.points || [];
+    const dailyPoints = Logic.holdingDailySeries(holding, publishedHistory);
+    const usingDailyHistory = dailyPoints.length > 0;
+    const points = sampleChartSeries(
+      usingDailyHistory
+        ? dailyPoints
+        : Logic.holdingTimeline(holding, holding.currentQuote),
+    );
     const container = $("holding-chart");
     if (!points.length) {
       container.innerHTML = '<div class="chart-no-quote">No executed transactions to chart.</div>';
@@ -1580,14 +1659,15 @@
       : padding.left + (index / (points.length - 1)) * plotWidth;
     const yFor = (value) => padding.top + plotHeight - (Number(value) / yMax) * plotHeight;
     const investedPath = chartPointPath(points, "investedCapital", xFor, yFor);
-    const marketPath = holding.currentQuote == null
-      ? ""
-      : chartPointPath(points, "marketValue", xFor, yFor);
-    const marketArea = holding.currentQuote == null
-      ? ""
-      : `${marketPath} L${xFor(points.length - 1)},${padding.top + plotHeight} L${xFor(0)},${
-        padding.top + plotHeight
-      } Z`;
+    const hasMarketSeries = points.some((point) => Number.isFinite(point.marketValue));
+    const marketPath = hasMarketSeries
+      ? chartPointPath(points, "marketValue", xFor, yFor)
+      : "";
+    const marketArea = hasMarketSeries
+      ? `${marketPath} L${xFor(points.length - 1)},${padding.top + plotHeight} L${xFor(0)},${
+          padding.top + plotHeight
+        } Z`
+      : "";
 
     const grid = Array.from({ length: 5 }, (_, index) => {
       const value = (yMax / 4) * index;
@@ -1628,26 +1708,34 @@
       )}`)}</title></circle>
     `).join("");
 
-    const marketPoints = holding.currentQuote == null ? "" : points.map((point, index) => `
+    const marketPoints = hasMarketSeries ? points.map((point, index) => `
       <circle
         class="chart-point-market"
         cx="${xFor(index)}"
         cy="${yFor(point.marketValue)}"
         r="4"
-      ><title>${escapeHtml(`${formatDateTime(point.at)}: latest quote value ${formatMoney(
+      ><title>${escapeHtml(`${formatDateTime(point.at)}: ${usingDailyHistory ? "daily close value" : "market value"} ${formatMoney(
         point.marketValue,
         holding.currency,
       )}`)}</title></circle>
-    `).join("");
+    `).join("") : "";
 
     container.innerHTML = `
-      ${holding.currentQuote == null
-        ? '<p class="import-note">Invested capital is shown below. Add a current quote to compare market value.</p>'
-        : ""}
+      ${usingDailyHistory
+        ? `<p class="import-note">Daily market closes since the first purchase. ${
+          escapeHtml(app.marketHistory.generatedAt
+            ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
+            : "")
+        }</p>`
+        : holding.currentQuote == null
+          ? '<p class="import-note">Invested capital is shown below. Daily history is not available for this instrument yet.</p>'
+          : '<p class="import-note">Showing transaction points because daily history has not loaded for this instrument.</p>'}
       <svg
         viewBox="0 0 ${width} ${height}"
         role="img"
-        aria-label="Invested capital and market value over the transaction timeline"
+        aria-label="${usingDailyHistory
+          ? "Daily invested capital and market value since the first purchase"
+          : "Invested capital and market value over the transaction timeline"}"
       >
         <defs>
           <linearGradient id="market-area" x1="0" y1="0" x2="0" y2="1">
@@ -2111,7 +2199,7 @@
     $("load-example-inline-button").addEventListener("click", loadExamples);
     $("remove-example-button").addEventListener("click", removeExamples);
     $("refresh-quotes-button").addEventListener("click", () => {
-      void refreshPublishedQuotes({ announce: true });
+      void refreshPublishedMarketData({ announce: true });
     });
     $("quote-refresh-interval").addEventListener("change", updateQuoteRefreshInterval);
 
@@ -2215,10 +2303,10 @@
       setView("transactions");
     }
     scheduleQuoteRefresh();
-    void refreshPublishedQuotes();
+    void refreshPublishedMarketData();
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") {
-        void refreshPublishedQuotes();
+        void refreshPublishedMarketData();
       }
     });
   }

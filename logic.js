@@ -466,6 +466,63 @@
     });
   }
 
+  function localDateKey(value) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
+  function holdingDailySeries(holding, historyPoints) {
+    if (!Array.isArray(historyPoints) || !historyPoints.length) {
+      return [];
+    }
+
+    const sortedPoints = [...historyPoints].sort((a, b) => a.date.localeCompare(b.date));
+    const transactions = [...holding.transactions].sort(
+      (a, b) => new Date(a.executedAt) - new Date(b.executedAt),
+    );
+    if (!transactions.length) {
+      return [];
+    }
+
+    const firstPurchaseDate = localDateKey(transactions[0].executedAt);
+    const state = { shares: 0, grossBasis: 0, feeBasis: 0 };
+    let transactionIndex = 0;
+    const points = [];
+
+    for (const history of sortedPoints) {
+      if (history.date < firstPurchaseDate) {
+        continue;
+      }
+      while (
+        transactionIndex < transactions.length &&
+        localDateKey(transactions[transactionIndex].executedAt) <= history.date
+      ) {
+        applyExecutedTransaction(state, transactions[transactionIndex]);
+        transactionIndex += 1;
+      }
+      const price = numberValue(history.price);
+      if (state.shares <= EPSILON || !Number.isFinite(price) || price <= 0) {
+        continue;
+      }
+      points.push({
+        at: `${history.date}T12:00:00.000Z`,
+        date: history.date,
+        shares: state.shares,
+        investedCapital: state.grossBasis + state.feeBasis,
+        marketValue: state.shares * price,
+        marketPrice: price,
+      });
+    }
+
+    return points;
+  }
+
   function portfolioSummary(holdings, currency) {
     const selected = holdings.filter((holding) => holding.currency === currency);
     const priced = selected.filter((holding) => holding.currentValue != null);
@@ -518,6 +575,7 @@
     validatePositionSequence,
     calculateHoldings,
     holdingTimeline,
+    holdingDailySeries,
     portfolioSummary,
   });
 });
