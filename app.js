@@ -943,7 +943,7 @@
     const coverage = latest.activeHoldings
       ? `${latest.coveredHoldings} of ${latest.activeHoldings} active holdings`
       : "no active holdings";
-    const note = `Daily closes since the first portfolio purchase. Latest market coverage: ${coverage}. ${
+    const note = `Portfolio positions are rebuilt from executed transactions by date; holdings enter only after their purchase date. Latest market coverage: ${coverage}. ${
       app.marketHistory.generatedAt
         ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
         : ""
@@ -1765,9 +1765,13 @@
     )).filter(Number.isFinite);
     const maxValue = Math.max(...allValues, 1);
     const yMax = maxValue * 1.12;
-    const xFor = (index) => points.length === 1
+    const timestamps = points.map((point) => new Date(point.at).getTime());
+    const minimumTime = Math.min(...timestamps);
+    const maximumTime = Math.max(...timestamps);
+    const timeSpan = maximumTime - minimumTime;
+    const xFor = (index) => points.length === 1 || !Number.isFinite(timeSpan) || timeSpan <= 0
       ? padding.left + plotWidth / 2
-      : padding.left + (index / (points.length - 1)) * plotWidth;
+      : padding.left + ((timestamps[index] - minimumTime) / timeSpan) * plotWidth;
     const yFor = (value) => padding.top + plotHeight - (Number(value) / yMax) * plotHeight;
     const investedPath = chartPointPath(points, "investedCapital", xFor, yFor);
     const hasMarketSeries = points.some((point) => Number.isFinite(point.marketValue));
@@ -1793,11 +1797,14 @@
       `;
     }).join("");
 
-    const labelIndexes = [...new Set([
-      0,
-      Math.floor((points.length - 1) / 2),
-      points.length - 1,
-    ])].filter((index) => index >= 0);
+    const midpoint = minimumTime + timeSpan / 2;
+    const middleIndex = points.reduce((closest, point, index) => (
+      Math.abs(timestamps[index] - midpoint) < Math.abs(timestamps[closest] - midpoint)
+        ? index
+        : closest
+    ), 0);
+    const labelIndexes = [...new Set([0, middleIndex, points.length - 1])]
+      .filter((index) => index >= 0);
     const labels = labelIndexes.map((index) => `
       <text
         class="chart-axis-label"
@@ -1867,7 +1874,9 @@
       : "";
     let note = "";
     if (usingDailyHistory) {
-      note = "Daily market closes since the first purchase.";
+      note = `Daily market closes from ${formatDate(
+        `${firstPurchaseDate}T12:00:00.000Z`,
+      )}, the first purchase date.`;
       if (dailyPoints[0].date > firstPurchaseDate) {
         note = `Daily market history is available from ${formatDate(
           `${dailyPoints[0].date}T12:00:00.000Z`,

@@ -356,6 +356,7 @@ test("aggregates daily invested and market value for the whole portfolio", () =>
       { date: "2026-01-03", price: h1.isin === "US0000000001" ? 13 : 7 },
     ] },
     [h2.key]: { points: [
+      { date: "2026-01-01", price: h2.isin === "US0000000002" ? 5 : 12 },
       { date: "2026-01-02", price: h2.isin === "US0000000002" ? 6 : 12 },
       { date: "2026-01-03", price: h2.isin === "US0000000002" ? 7 : 13 },
     ] },
