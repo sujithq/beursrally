@@ -328,6 +328,76 @@ test("reconstructs daily invested and market value from transaction history", ()
   closeTo(daily[2].marketValue, 60);
 });
 
+test("aggregates daily invested and market value for the whole portfolio", () => {
+  const records = [
+    transaction({
+      id: "h1",
+      isin: "US0000000001",
+      executedAt: "2026-01-01T10:00:00Z",
+      quantity: 2,
+      unitPrice: 10,
+      fees: 1,
+    }),
+    transaction({
+      id: "h2",
+      isin: "US0000000002",
+      executedAt: "2026-01-02T10:00:00Z",
+      quantity: 3,
+      unitPrice: 5,
+      fees: 0.5,
+    }),
+  ];
+  const holdings = Logic.calculateHoldings(records);
+  const [h1, h2] = holdings.sort((a, b) => a.key.localeCompare(b.key));
+  const series = Logic.portfolioDailySeries(holdings, {
+    [h1.key]: { points: [
+      { date: "2026-01-01", price: h1.isin === "US0000000001" ? 11 : 6 },
+      { date: "2026-01-02", price: h1.isin === "US0000000001" ? 12 : 6 },
+      { date: "2026-01-03", price: h1.isin === "US0000000001" ? 13 : 7 },
+    ] },
+    [h2.key]: { points: [
+      { date: "2026-01-02", price: h2.isin === "US0000000002" ? 6 : 12 },
+      { date: "2026-01-03", price: h2.isin === "US0000000002" ? 7 : 13 },
+    ] },
+  });
+
+  assert.strictEqual(series.length, 3);
+  assert.strictEqual(series[0].activeHoldings, 1);
+  assert.strictEqual(series[0].coveredHoldings, 1);
+  closeTo(series[0].investedCapital, 21);
+  closeTo(series[0].marketValue, 22);
+  assert.strictEqual(series[1].activeHoldings, 2);
+  assert.strictEqual(series[1].coveredHoldings, 2);
+  closeTo(series[1].investedCapital, 36.5);
+  closeTo(series[1].marketValue, 42);
+  closeTo(series[2].marketValue, 47);
+});
+
+test("sorts holdings in either direction and keeps missing quotes last", () => {
+  const holdings = [
+    { company: "Beta", shares: 3, averageBuyPrice: 4, investedCapital: 12, currentQuote: null, unrealizedGain: null },
+    { company: "Alpha", shares: 8, averageBuyPrice: 2, investedCapital: 16, currentQuote: 3, unrealizedGain: 8 },
+    { company: "Gamma", shares: 2, averageBuyPrice: 9, investedCapital: 18, currentQuote: 8, unrealizedGain: -2 },
+  ];
+
+  assert.deepStrictEqual(
+    Logic.sortHoldings(holdings, "instrument", "asc").map((holding) => holding.company),
+    ["Alpha", "Beta", "Gamma"],
+  );
+  assert.deepStrictEqual(
+    Logic.sortHoldings(holdings, "capital", "desc").map((holding) => holding.company),
+    ["Gamma", "Alpha", "Beta"],
+  );
+  assert.deepStrictEqual(
+    Logic.sortHoldings(holdings, "quote", "desc").map((holding) => holding.company),
+    ["Gamma", "Alpha", "Beta"],
+  );
+  assert.deepStrictEqual(
+    Logic.sortHoldings(holdings, "quote", "asc").map((holding) => holding.company),
+    ["Alpha", "Gamma", "Beta"],
+  );
+});
+
 test("builds a quote-driven evolution timeline", () => {
   const records = [
     transaction({ id: "buy-1", executedAt: "2026-01-01T10:00:00Z", quantity: 2, unitPrice: 10, fees: 1 }),

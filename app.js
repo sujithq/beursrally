@@ -8,6 +8,7 @@
   const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
   const QUOTE_CHANGE_EPSILON = 1e-8;
+  const HOLDING_SORT_KEYS = ["instrument", "shares", "average", "capital", "quote", "return"];
   let quoteRefreshTimer = null;
   let lastMarketHistoryFetch = 0;
 
@@ -20,6 +21,8 @@
       preferences: {
         dashboardCurrency: "EUR",
         quoteRefreshMinutes: DEFAULT_QUOTE_REFRESH_MINUTES,
+        holdingSortKey: "capital",
+        holdingSortDirection: "desc",
       },
       quoteHistory: {
         checkedAt: null,
@@ -29,6 +32,10 @@
     },
     currentView: "dashboard",
     selectedCurrency: "EUR",
+    holdingSort: {
+      key: "capital",
+      direction: "desc",
+    },
     editingTransactionId: null,
     pendingTransaction: null,
     pendingDuplicateMatches: [],
@@ -250,6 +257,8 @@
         preferences: {
           dashboardCurrency: "EUR",
           quoteRefreshMinutes: DEFAULT_QUOTE_REFRESH_MINUTES,
+          holdingSortKey: "capital",
+          holdingSortDirection: "desc",
         },
         quoteHistory: {
           checkedAt: null,
@@ -306,6 +315,8 @@
     }
 
     const configuredRefresh = Number(raw.preferences && raw.preferences.quoteRefreshMinutes);
+    const configuredSortKey = raw.preferences && raw.preferences.holdingSortKey;
+    const configuredSortDirection = raw.preferences && raw.preferences.holdingSortDirection;
     return {
       version: STORAGE_VERSION,
       transactions,
@@ -317,6 +328,12 @@
         quoteRefreshMinutes: QUOTE_REFRESH_OPTIONS.includes(configuredRefresh)
           ? configuredRefresh
           : DEFAULT_QUOTE_REFRESH_MINUTES,
+        holdingSortKey: HOLDING_SORT_KEYS.includes(configuredSortKey)
+          ? configuredSortKey
+          : "capital",
+        holdingSortDirection: ["asc", "desc"].includes(configuredSortDirection)
+          ? configuredSortDirection
+          : "desc",
       },
       quoteHistory: {
         checkedAt: Logic.canonicalDatetime(raw.quoteHistory && raw.quoteHistory.checkedAt) || null,
@@ -331,6 +348,10 @@
       const loaded = await app.storage.init();
       app.portfolio = normalizeLoadedPortfolio(loaded);
       app.selectedCurrency = app.portfolio.preferences.dashboardCurrency || "EUR";
+      app.holdingSort = {
+        key: app.portfolio.preferences.holdingSortKey,
+        direction: app.portfolio.preferences.holdingSortDirection,
+      };
       app.publishedQuotes = Object.fromEntries(
         Object.values(app.portfolio.quoteHistory.quotes).map((quote) => [
           quote.key,
@@ -614,6 +635,9 @@
         errors: Array.isArray(payload.errors) ? payload.errors : [],
         status: payload.status || "complete",
       };
+      if (app.currentView === "dashboard") {
+        renderDashboard();
+      }
       if (app.activeHoldingKey && $("holding-dialog").open) {
         const holding = allHoldings().find((item) => item.key === app.activeHoldingKey);
         if (holding) {
@@ -895,8 +919,96 @@
     }.`;
 
     renderHoldings(summary.holdings, holdings);
+    renderPortfolioHistoryChart(summary);
     renderAllocation(summary);
     renderRecentTransactions();
+  }
+
+  function renderPortfolioHistoryChart(summary) {
+    const container = $("portfolio-history-chart");
+    const series = Logic.portfolioDailySeries(
+      summary.holdings,
+      app.marketHistory.series || {},
+    );
+    if (!series.length) {
+      container.innerHTML = `
+        <div class="chart-no-quote">
+          Daily portfolio history will appear after the first market close is available.
+        </div>
+      `;
+      return;
+    }
+
+    const latest = series[series.length - 1];
+    const coverage = latest.activeHoldings
+      ? `${latest.coveredHoldings} of ${latest.activeHoldings} active holdings`
+      : "no active holdings";
+    const note = `Daily closes since the first portfolio purchase. Latest market coverage: ${coverage}. ${
+      app.marketHistory.generatedAt
+        ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
+        : ""
+    }`;
+    renderCapitalEvolutionChart(container, series, {
+      currency: app.selectedCurrency,
+      note,
+      ariaLabel: "Portfolio invested capital and market value by day since the first purchase",
+      gradientId: "portfolio-market-area",
+      marketLabel: "portfolio market value",
+    });
+  }
+
+  function sortHoldings(holdings) {
+    return Logic.sortHoldings(
+      holdings,
+      app.holdingSort.key,
+      app.holdingSort.direction,
+    );
+  }
+
+  function holdingSortHeader(key, label, className = "") {
+    const active = app.holdingSort.key === key;
+    const ariaSort = !active
+      ? "none"
+      : app.holdingSort.direction === "asc"
+        ? "ascending"
+        : "descending";
+    const indicator = active
+      ? app.holdingSort.direction === "asc" ? "↑" : "↓"
+      : "↕";
+    const nextDirection = active && app.holdingSort.direction === "asc" ? "desc" : "asc";
+    return `
+      <span role="columnheader" aria-sort="${ariaSort}" class="${className}">
+        <button
+          class="holding-sort${active ? " is-active" : ""}"
+          type="button"
+          data-holding-sort="${key}"
+          data-next-direction="${key === "instrument" ? nextDirection : (
+            active ? nextDirection : "desc"
+          )}"
+          aria-label="Sort by ${escapeHtml(label)}"
+        >
+          <span>${escapeHtml(label)}</span>
+          <span class="holding-sort-indicator" aria-hidden="true">${indicator}</span>
+        </button>
+      </span>
+    `;
+  }
+
+  async function updateHoldingSort(key, direction) {
+    if (!HOLDING_SORT_KEYS.includes(key) || !["asc", "desc"].includes(direction)) {
+      return;
+    }
+    app.holdingSort = { key, direction };
+    const nextPortfolio = {
+      ...app.portfolio,
+      preferences: {
+        ...app.portfolio.preferences,
+        holdingSortKey: key,
+        holdingSortDirection: direction,
+      },
+    };
+    renderDashboard();
+    await persistPortfolio(nextPortfolio);
   }
 
   function renderHoldings(holdings, allPositions) {
@@ -905,6 +1017,10 @@
     $("holdings-meta").textContent = `${holdings.length} ${
       holdings.length === 1 ? "instrument" : "instruments"
     }`;
+    const sortSelect = $("holding-sort-select");
+    if (sortSelect) {
+      sortSelect.value = `${app.holdingSort.key}:${app.holdingSort.direction}`;
+    }
 
     if (!holdings.length) {
       emptyState.hidden = false;
@@ -923,18 +1039,19 @@
 
     emptyState.hidden = true;
     list.hidden = false;
+    const sortedHoldings = sortHoldings(holdings);
     const header = `
-      <div class="holding-row is-header" role="presentation">
-        <span>Instrument</span>
-        <span>Shares</span>
-        <span>Avg. / break-even</span>
-        <span>Capital / value</span>
-        <span>Current quote</span>
-        <span>Return</span>
+      <div class="holding-row is-header" role="row">
+        ${holdingSortHeader("instrument", "Instrument")}
+        ${holdingSortHeader("shares", "Shares")}
+        ${holdingSortHeader("average", "Avg. / break-even")}
+        ${holdingSortHeader("capital", "Capital / value")}
+        ${holdingSortHeader("quote", "Current quote")}
+        ${holdingSortHeader("return", "Return", "holding-sort-return")}
         <span class="sr-only">Action</span>
       </div>
     `;
-    const rows = holdings.map((holding) => {
+    const rows = sortedHoldings.map((holding) => {
       const returnClass = holding.unrealizedGain == null
         ? ""
         : holding.unrealizedGain >= 0 ? "positive" : "negative";
@@ -1627,16 +1744,10 @@
     return [...indexes].sort((a, b) => a - b).map((index) => points[index]);
   }
 
-  function renderHoldingChart(holding) {
-    const publishedHistory = app.marketHistory.series?.[holding.key]?.points || [];
-    const dailyPoints = Logic.holdingDailySeries(holding, publishedHistory);
-    const usingDailyHistory = dailyPoints.length > 0;
-    const points = sampleChartSeries(
-      usingDailyHistory
-        ? dailyPoints
-        : Logic.holdingTimeline(holding, holding.currentQuote),
-    );
-    const container = $("holding-chart");
+  function renderCapitalEvolutionChart(container, rawPoints, options) {
+    const points = sampleChartSeries(rawPoints);
+    const currency = options.currency;
+    const gradientId = options.gradientId || "capital-market-area";
     if (!points.length) {
       container.innerHTML = '<div class="chart-no-quote">No executed transactions to chart.</div>';
       return;
@@ -1677,7 +1788,7 @@
           width - padding.right
         }" y2="${y}"/>
         <text class="chart-axis-label" x="${padding.left - 10}" y="${y + 4}" text-anchor="end">${escapeHtml(
-          formatCompactMoney(value, holding.currency),
+          formatCompactMoney(value, currency),
         )}</text>
       `;
     }).join("");
@@ -1704,7 +1815,7 @@
         r="4"
       ><title>${escapeHtml(`${formatDateTime(point.at)}: invested ${formatMoney(
         point.investedCapital,
-        holding.currency,
+        currency,
       )}`)}</title></circle>
     `).join("");
 
@@ -1714,37 +1825,27 @@
         cx="${xFor(index)}"
         cy="${yFor(point.marketValue)}"
         r="4"
-      ><title>${escapeHtml(`${formatDateTime(point.at)}: ${usingDailyHistory ? "daily close value" : "market value"} ${formatMoney(
+      ><title>${escapeHtml(`${formatDateTime(point.at)}: ${options.marketLabel || "market value"} ${formatMoney(
         point.marketValue,
-        holding.currency,
+        currency,
       )}`)}</title></circle>
     `).join("") : "";
 
     container.innerHTML = `
-      ${usingDailyHistory
-        ? `<p class="import-note">Daily market closes since the first purchase. ${
-          escapeHtml(app.marketHistory.generatedAt
-            ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
-            : "")
-        }</p>`
-        : holding.currentQuote == null
-          ? '<p class="import-note">Invested capital is shown below. Daily history is not available for this instrument yet.</p>'
-          : '<p class="import-note">Showing transaction points because daily history has not loaded for this instrument.</p>'}
+      ${options.note ? `<p class="import-note">${escapeHtml(options.note)}</p>` : ""}
       <svg
         viewBox="0 0 ${width} ${height}"
         role="img"
-        aria-label="${usingDailyHistory
-          ? "Daily invested capital and market value since the first purchase"
-          : "Invested capital and market value over the transaction timeline"}"
+        aria-label="${escapeHtml(options.ariaLabel || "Invested capital and market value")}"
       >
         <defs>
-          <linearGradient id="market-area" x1="0" y1="0" x2="0" y2="1">
+          <linearGradient id="${gradientId}" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stop-color="#d9ef73" stop-opacity="0.28"/>
             <stop offset="1" stop-color="#d9ef73" stop-opacity="0.02"/>
           </linearGradient>
         </defs>
         ${grid}
-        ${marketArea ? `<path class="chart-area-market" d="${marketArea}"/>` : ""}
+        ${marketArea ? `<path class="chart-area-market" style="fill:url(#${gradientId})" d="${marketArea}"/>` : ""}
         <path class="chart-line-invested" d="${investedPath}"/>
         ${marketPath ? `<path class="chart-line-market" d="${marketPath}"/>` : ""}
         ${investedPoints}
@@ -1752,6 +1853,44 @@
         ${labels}
       </svg>
     `;
+  }
+
+  function renderHoldingChart(holding) {
+    const publishedHistory = app.marketHistory.series?.[holding.key]?.points || [];
+    const dailyPoints = Logic.holdingDailySeries(holding, publishedHistory);
+    const usingDailyHistory = dailyPoints.length > 0;
+    const points = usingDailyHistory
+      ? dailyPoints
+      : Logic.holdingTimeline(holding, holding.currentQuote);
+    const firstPurchaseDate = holding.transactions.length
+      ? Logic.canonicalDatetime(holding.transactions[0].executedAt).slice(0, 10)
+      : "";
+    let note = "";
+    if (usingDailyHistory) {
+      note = "Daily market closes since the first purchase.";
+      if (dailyPoints[0].date > firstPurchaseDate) {
+        note = `Daily market history is available from ${formatDate(
+          `${dailyPoints[0].date}T12:00:00.000Z`,
+        )}; earlier closes were unavailable.`;
+      }
+      if (app.marketHistory.generatedAt) {
+        note += ` History generated ${formatDate(app.marketHistory.generatedAt)}.`;
+      }
+    } else if (holding.currentQuote == null) {
+      note = "Invested capital is shown below. Daily history is not available for this instrument yet.";
+    } else {
+      note = "Showing transaction points because daily history has not loaded for this instrument.";
+    }
+
+    renderCapitalEvolutionChart($("holding-chart"), points, {
+      currency: holding.currency,
+      note,
+      ariaLabel: usingDailyHistory
+        ? "Daily invested capital and market value since the first purchase"
+        : "Invested capital and market value over the transaction timeline",
+      gradientId: "holding-market-area",
+      marketLabel: usingDailyHistory ? "daily close value" : "market value",
+    });
   }
 
   async function saveQuote(event) {
@@ -2251,10 +2390,24 @@
     $("review-duplicate-button").addEventListener("click", reviewMatchingTransaction);
 
     $("holding-list").addEventListener("click", (event) => {
+      const sortButton = event.target.closest("[data-holding-sort]");
+      if (sortButton) {
+        const key = sortButton.dataset.holdingSort;
+        const direction = sortButton.dataset.nextDirection;
+        void updateHoldingSort(key, direction);
+        window.requestAnimationFrame(() => {
+          document.querySelector(`[data-holding-sort="${key}"]`)?.focus();
+        });
+        return;
+      }
       const button = event.target.closest("[data-open-holding]");
       if (button) {
         openHoldingDialog(button.dataset.openHolding);
       }
+    });
+    $("holding-sort-select").addEventListener("change", (event) => {
+      const [key, direction] = event.target.value.split(":");
+      void updateHoldingSort(key, direction);
     });
     $("quote-form").addEventListener("submit", saveQuote);
     $("use-published-quote-button").addEventListener("click", usePublishedQuote);

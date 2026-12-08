@@ -720,6 +720,14 @@
     line-height: 1.4;
   }
 
+  .portfolio-evolution-panel {
+    margin-top: 18px;
+  }
+
+  .portfolio-evolution-panel .chart-wrap {
+    min-height: 250px;
+  }
+
   .positive {
     color: var(--positive) !important;
   }
@@ -877,6 +885,61 @@
     font-weight: 750;
     letter-spacing: 0.04em;
     text-transform: uppercase;
+  }
+
+  .holdings-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .holding-sort-picker {
+    display: none;
+  }
+
+  .holding-sort-picker select {
+    min-height: 34px;
+    width: auto;
+    max-width: 180px;
+    padding: 6px 28px 6px 9px;
+    font-size: 0.7rem;
+  }
+
+  .holding-sort {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+    text-transform: inherit;
+  }
+
+  .holding-sort:hover,
+  .holding-sort.is-active {
+    color: var(--accent);
+  }
+
+  .holding-sort-indicator {
+    min-width: 0.7em;
+    color: #8a9591;
+    font-size: 0.72rem;
+    line-height: 1;
+  }
+
+  .holding-sort.is-active .holding-sort-indicator {
+    color: var(--accent);
+  }
+
+  .holding-sort-return .holding-sort {
+    justify-content: flex-end;
   }
 
   .holding-identity {
@@ -2227,6 +2290,10 @@
   }
 
   @container (max-width: 760px) {
+    .holding-sort-picker {
+      display: block;
+    }
+
     .holding-list {
       gap: 10px;
       overflow: visible;

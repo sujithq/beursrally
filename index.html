@@ -190,6 +190,20 @@
             </article>
           </div>
 
+          <section class="panel portfolio-evolution-panel" aria-labelledby="portfolio-evolution-heading">
+            <div class="chart-heading">
+              <div>
+                <p class="eyebrow">Portfolio performance</p>
+                <h3 id="portfolio-evolution-heading">Total capital evolution</h3>
+              </div>
+              <div class="chart-legend" aria-hidden="true">
+                <span><i class="legend-invested"></i>Invested capital</span>
+                <span><i class="legend-market"></i>Market value</span>
+              </div>
+            </div>
+            <div id="portfolio-history-chart" class="chart-wrap"></div>
+          </section>
+
           <div class="dashboard-grid">
             <section class="panel holdings-panel" aria-labelledby="holdings-heading">
               <div class="panel-header">
@@ -197,7 +211,26 @@
                   <p class="eyebrow">Current positions</p>
                   <h3 id="holdings-heading">Holdings</h3>
                 </div>
-                <span class="panel-meta" id="holdings-meta">0 instruments</span>
+                <div class="holdings-controls">
+                  <span class="panel-meta" id="holdings-meta">0 instruments</span>
+                  <label class="holding-sort-picker">
+                    <span class="sr-only">Sort holdings</span>
+                    <select id="holding-sort-select">
+                      <option value="capital:desc">Capital, high to low</option>
+                      <option value="capital:asc">Capital, low to high</option>
+                      <option value="return:desc">Return, high to low</option>
+                      <option value="return:asc">Return, low to high</option>
+                      <option value="quote:desc">Quote, high to low</option>
+                      <option value="quote:asc">Quote, low to high</option>
+                      <option value="average:desc">Average cost, high to low</option>
+                      <option value="average:asc">Average cost, low to high</option>
+                      <option value="shares:desc">Shares, high to low</option>
+                      <option value="shares:asc">Shares, low to high</option>
+                      <option value="instrument:asc">Instrument, A to Z</option>
+                      <option value="instrument:desc">Instrument, Z to A</option>
+                    </select>
+                  </label>
+                </div>
               </div>
 
               <div class="holdings-empty empty-state" id="holdings-empty">

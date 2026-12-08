@@ -523,6 +523,145 @@
     return points;
   }
 
+  function portfolioDailySeries(holdings, marketHistory) {
+    if (!Array.isArray(holdings) || !holdings.length) {
+      return [];
+    }
+    const history = marketHistory || {};
+    const dates = new Set();
+    const positionStates = holdings.map((holding) => {
+      const points = [...(history[holding.key]?.points || [])]
+        .sort((a, b) => a.date.localeCompare(b.date));
+      const transactions = [...holding.transactions].sort(
+        (a, b) => new Date(a.executedAt) - new Date(b.executedAt),
+      );
+      transactions.forEach((transaction) => {
+        const date = localDateKey(transaction.executedAt);
+        if (date) {
+          dates.add(date);
+        }
+      });
+      points.forEach((point) => dates.add(point.date));
+      const quoteDate = holding.quote
+        ? localDateKey(holding.quote.asOf || holding.quote.updatedAt)
+        : "";
+      if (quoteDate) {
+        dates.add(quoteDate);
+      }
+      return {
+        holding,
+        transactions,
+        points,
+        transactionIndex: 0,
+        pointIndex: 0,
+        state: { shares: 0, grossBasis: 0, feeBasis: 0 },
+        latestPrice: null,
+        quoteDate,
+      };
+    });
+
+    const result = [];
+    for (const date of [...dates].sort()) {
+      let investedCapital = 0;
+      let marketValue = 0;
+      let activeHoldings = 0;
+      let coveredHoldings = 0;
+
+      for (const position of positionStates) {
+        while (
+          position.transactionIndex < position.transactions.length &&
+          localDateKey(position.transactions[position.transactionIndex].executedAt) <= date
+        ) {
+          applyExecutedTransaction(
+            position.state,
+            position.transactions[position.transactionIndex],
+          );
+          position.transactionIndex += 1;
+        }
+        while (
+          position.pointIndex < position.points.length &&
+          position.points[position.pointIndex].date <= date
+        ) {
+          position.latestPrice = numberValue(position.points[position.pointIndex].price);
+          position.pointIndex += 1;
+        }
+        if (position.state.shares <= EPSILON) {
+          continue;
+        }
+
+        activeHoldings += 1;
+        investedCapital += position.state.grossBasis + position.state.feeBasis;
+        let price = position.latestPrice;
+        if (
+          position.quoteDate === date &&
+          Number.isFinite(numberValue(position.holding.currentQuote)) &&
+          numberValue(position.holding.currentQuote) > 0
+        ) {
+          price = numberValue(position.holding.currentQuote);
+        }
+        if (Number.isFinite(price) && price > 0) {
+          marketValue += position.state.shares * price;
+          coveredHoldings += 1;
+        }
+      }
+
+      if (activeHoldings === 0) {
+        continue;
+      }
+      result.push({
+        at: `${date}T12:00:00.000Z`,
+        date,
+        investedCapital,
+        marketValue: coveredHoldings > 0 ? marketValue : null,
+        activeHoldings,
+        coveredHoldings,
+      });
+    }
+
+    return result;
+  }
+
+  function holdingSortValue(holding, key) {
+    if (key === "instrument") {
+      return `${holding.company || ""} ${holding.ticker || ""}`.toLocaleLowerCase();
+    }
+    if (key === "shares") {
+      return holding.shares;
+    }
+    if (key === "average") {
+      return holding.averageBuyPrice;
+    }
+    if (key === "quote") {
+      return holding.currentQuote;
+    }
+    if (key === "return") {
+      return holding.unrealizedGain;
+    }
+    return holding.investedCapital;
+  }
+
+  function sortHoldings(holdings, key = "capital", direction = "desc") {
+    const multiplier = direction === "asc" ? 1 : -1;
+    return [...holdings].sort((left, right) => {
+      const leftValue = holdingSortValue(left, key);
+      const rightValue = holdingSortValue(right, key);
+      const leftMissing = leftValue == null || Number.isNaN(leftValue);
+      const rightMissing = rightValue == null || Number.isNaN(rightValue);
+      if (leftMissing || rightMissing) {
+        if (leftMissing && rightMissing) {
+          return left.company.localeCompare(right.company);
+        }
+        return leftMissing ? 1 : -1;
+      }
+      const comparison = typeof leftValue === "string"
+        ? leftValue.localeCompare(String(rightValue))
+        : Number(leftValue) - Number(rightValue);
+      return comparison === 0
+        ? left.company.localeCompare(right.company)
+        : comparison * multiplier;
+    });
+  }
+
   function portfolioSummary(holdings, currency) {
     const selected = holdings.filter((holding) => holding.currency === currency);
     const priced = selected.filter((holding) => holding.currentValue != null);
@@ -576,6 +715,8 @@
     calculateHoldings,
     holdingTimeline,
     holdingDailySeries,
+    portfolioDailySeries,
+    sortHoldings,
     portfolioSummary,
   });
 });
