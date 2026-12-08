@@ -73,6 +73,13 @@
     });
   }
 
+  function formatHoldingPrice(value, currency) {
+    return formatMoney(value, currency, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 4,
+    });
+  }
+
   function formatNumber(value, maximumFractionDigits = 8) {
     const number = Number(value);
     if (!Number.isFinite(number)) {
@@ -491,12 +498,12 @@
             </span>
           </div>
           <div class="holding-cell" data-label="Shares">
-            <strong>${formatNumber(holding.shares)}</strong>
+            <strong>${formatNumber(holding.shares, 4)}</strong>
             <small>owned</small>
           </div>
           <div class="holding-cell" data-label="Avg. / break-even">
-            <strong>${formatPrice(holding.averageBuyPrice, holding.currency)}</strong>
-            <small>All-in ${formatPrice(holding.breakEven, holding.currency)}</small>
+            <strong>${formatHoldingPrice(holding.averageBuyPrice, holding.currency)}</strong>
+            <small>All-in ${formatHoldingPrice(holding.breakEven, holding.currency)}</small>
           </div>
           <div class="holding-cell" data-label="Capital / value">
             <strong>${formatMoney(holding.investedCapital, holding.currency)}</strong>
@@ -507,7 +514,7 @@
           <div class="holding-cell" data-label="Current quote">
             <strong>${holding.currentQuote == null
               ? "—"
-              : formatPrice(holding.currentQuote, holding.currency)}</strong>
+              : formatHoldingPrice(holding.currentQuote, holding.currency)}</strong>
             <small>${escapeHtml(quoteSubtext)}</small>
           </div>
           <div class="holding-cell holding-return ${returnClass}" data-label="Return">
