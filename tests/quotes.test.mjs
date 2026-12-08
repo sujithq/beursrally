@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   convertToEur,
+  extractFePrecisionHistory,
   extractYahooHistory,
   extractYahooQuote,
   lastFinite,
@@ -99,6 +100,37 @@ test("extracts daily historical closes in source currency", () => {
   assert.equal(history.points.length, 1);
   assert.equal(history.points[0].sourcePrice, 39.35);
   assert.equal(history.points[0].sourceCurrency, "GBP");
+});
+
+test("extracts official FE Precision fund NAV history in date order", () => {
+  const history = extractFePrecisionHistory({
+    DataList: [
+      {
+        Price: {
+          PriceDate: "2026-12-07T00:00:00+00:00",
+          Price: { Amount: 1.6081, Currency: "EUR" },
+        },
+      },
+      {
+        Price: {
+          PriceDate: "2026-11-17T00:00:00+00:00",
+          Price: { Amount: 1.57, Currency: "EUR" },
+        },
+      },
+      {
+        Price: {
+          PriceDate: "2026-11-16T00:00:00+00:00",
+          Price: { Amount: null, Currency: "EUR" },
+        },
+      },
+    ],
+  });
+
+  assert.deepEqual(history.points, [
+    { date: "2026-11-17", sourcePrice: 1.57, sourceCurrency: "EUR" },
+    { date: "2026-12-07", sourcePrice: 1.6081, sourceCurrency: "EUR" },
+  ]);
+  assert.equal(history.sourceCurrency, "EUR");
 });
 
 test("ignores timestamp-only quote snapshot refreshes", () => {

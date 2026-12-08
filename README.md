@@ -93,11 +93,16 @@ add its verified symbol to `quote-sources.json`; otherwise the holding remains m
 
 - [`scripts/update-market-history.mjs`](scripts/update-market-history.mjs) performs the 17 Nov 2026
   backfill once, then merges only new/revised daily closes.
+- The BNY Mellon Brazil Equity EUR A history uses the fund's BNY-hosted
+  [FE Precision fund page](https://www.bny.com/investments/ch/de/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/)
+  and its public NAV-history feed. Other listed instruments continue to use Yahoo's chart history.
 - [`.github/workflows/history.yml`](.github/workflows/history.yml) runs the history updater at
   22:30 UTC on weekdays and redeploys only when `market-history.json` materially changes.
 - USD historical prices are converted with the matching historical EUR/USD value; EUR listings stay
   in EUR. The chart filters the published series to the holding's first purchase date.
-- Symbols without usable daily history keep the existing current-quote/transaction fallback.
+- Symbols without usable daily history keep the existing current-quote/transaction fallback. A
+  provider change triggers a full backfill from the configured portfolio history start instead of
+  blending incompatible price series.
 
 ## Calculation model
 

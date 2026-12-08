@@ -100,6 +100,46 @@ export function extractYahooHistory(chartResponse) {
   };
 }
 
+export function extractFePrecisionHistory(response) {
+  if (!Array.isArray(response?.DataList)) {
+    throw new Error(`FE Precision returned no fund history: ${
+      response?.ResponseMessage || "unknown error"
+    }`);
+  }
+
+  const pointsByDate = new Map();
+  for (const row of response.DataList) {
+    const datedPrice = row?.Price;
+    const value = datedPrice?.Price?.Amount;
+    const currency = datedPrice?.Price?.Currency || datedPrice?.Currency_UnitLevel;
+    const date = String(datedPrice?.PriceDate || "").slice(0, 10);
+    const numericValue = Number(value);
+    if (!date || !Number.isFinite(numericValue) || numericValue <= FINITE_PRICE_EPSILON) {
+      continue;
+    }
+    const normalized = normalizeMarketCurrency(currency, numericValue);
+    if (!normalized.currency) {
+      continue;
+    }
+    pointsByDate.set(date, {
+      date,
+      sourcePrice: normalized.price,
+      sourceCurrency: normalized.currency,
+    });
+  }
+
+  const points = [...pointsByDate.values()]
+    .sort((left, right) => left.date.localeCompare(right.date));
+  if (!points.length) {
+    throw new Error("FE Precision returned no usable fund prices");
+  }
+
+  return {
+    sourceCurrency: points.at(-1).sourceCurrency,
+    points,
+  };
+}
+
 export function convertToEur(quote, rates) {
   let multiplier = 1;
   if (quote.sourceCurrency === "EUR") {

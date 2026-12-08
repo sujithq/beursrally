@@ -67,7 +67,22 @@
       "instrumentKey": "ISIN:IE00B23S7K36::EUR",
       "name": "BNY Mellon Brazil Equity A EUR",
       "symbol": "HZ5R.MU",
-      "sourceCurrency": "EUR"
+      "sourceCurrency": "EUR",
+      "history": {
+        "provider": "bny-fe-precision",
+        "sourceUrl": "https://www.bny.com/investments/ch/de/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/",
+        "historyUrl": "https://digital.feprecisionplus.com/bnymchintermediary/de-de/bnym/DownloadTool/GetPriceHistory",
+        "projectId": 95400155,
+        "projectName": "bnymchintermediary",
+        "toolId": 16,
+        "languageId": 4,
+        "languageCode": "de-de",
+        "citiCode": "A2H4",
+        "universe": "DC",
+        "typeCode": "FDC:A2H4",
+        "baseCurrency": "EUR",
+        "priceType": 2
+      }
     },
     {
       "instrumentKey": "ISIN:IE00B3XXRP09::EUR",

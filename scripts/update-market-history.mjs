@@ -1,5 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { convertToEur, extractYahooHistory } from "./quote-utils.mjs";
+import {
+  convertToEur,
+  extractFePrecisionHistory,
+  extractYahooHistory,
+} from "./quote-utils.mjs";
 
 const rootUrl = new URL("../", import.meta.url);
 const sourceConfigUrl = new URL("quote-sources.json", rootUrl);
@@ -19,7 +23,7 @@ function dateAtUtcMidnight(value) {
   return date;
 }
 
-async function fetchHistory(symbol, fromDate) {
+async function fetchYahooHistory(symbol, fromDate) {
   const period1 = Math.floor(dateAtUtcMidnight(fromDate).getTime() / 1000);
   const period2 = Math.floor((Date.now() + 24 * 60 * 60 * 1000) / 1000);
   const url = `${yahooBase}${encodeURIComponent(symbol)}?interval=1d&period1=${period1}&period2=${period2}`;
@@ -37,7 +41,11 @@ async function fetchHistory(symbol, fromDate) {
       if (!response.ok) {
         throw new Error(`Yahoo Finance history returned HTTP ${response.status} for ${symbol}`);
       }
-      return extractYahooHistory(await response.json());
+      return {
+        ...extractYahooHistory(await response.json()),
+        provider: "yahoo-finance",
+        sourceUrl: `https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/history/`,
+      };
     } catch (error) {
       lastError = error;
       if (attempt < 3) {
@@ -47,6 +55,85 @@ async function fetchHistory(symbol, fromDate) {
   }
 
   throw lastError;
+}
+
+function fePrecisionDate(value) {
+  const date = dateAtUtcMidnight(value);
+  return new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date).replaceAll(",", "");
+}
+
+async function fetchFePrecisionHistory(source, fromDate) {
+  const history = source.history;
+  const request = {
+    GrsProjectId: history.projectId,
+    ProjectName: history.projectName,
+    ToolId: history.toolId,
+    LanguageId: history.languageId,
+    LanguageCode: history.languageCode,
+    OverrideDocumentCountryCode: null,
+    forSaleIn: "",
+    FSIexclCT: "",
+    UnitHistoryFilters: {
+      CitiCode: history.citiCode,
+      Universe: history.universe,
+      TypeCode: history.typeCode,
+      BaseCurrency: history.baseCurrency,
+      PriceType: history.priceType,
+      TimePeriod: null,
+      StartDate: fePrecisionDate(fromDate),
+      EndDate: fePrecisionDate(new Date()),
+    },
+  };
+  const url = new URL(history.historyUrl);
+  url.searchParams.set("jsonString", JSON.stringify(request));
+  let lastError;
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        headers: {
+          "User-Agent": userAgent,
+          "Accept": "application/json",
+        },
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) {
+        throw new Error(
+          `${history.provider} history returned HTTP ${response.status} for ${history.citiCode}`,
+        );
+      }
+      return {
+        ...extractFePrecisionHistory(await response.json()),
+        provider: history.provider,
+        symbol: history.citiCode,
+        sourceUrl: history.sourceUrl,
+      };
+    } catch (error) {
+      lastError = error;
+      if (attempt < 3) {
+        await sleep(attempt * 750);
+      }
+    }
+  }
+
+  throw lastError;
+}
+
+function historyProviderFor(source) {
+  return source.history?.provider || "yahoo-finance";
+}
+
+async function fetchSourceHistory(source, fromDate) {
+  if (source.history?.provider === "bny-fe-precision") {
+    return fetchFePrecisionHistory(source, fromDate);
+  }
+  return fetchYahooHistory(source.symbol, fromDate);
 }
 
 async function loadPreviousHistory() {
@@ -102,8 +189,12 @@ function normalizeAndMerge(previousPoints, refreshedPoints) {
   return [...byDate.values()].sort((left, right) => left.date.localeCompare(right.date));
 }
 
-function quoteSeriesChanged(previousSeries, nextPoints, status, errorMessages) {
-  if (!previousSeries || previousSeries.status !== status) {
+function quoteSeriesChanged(previousSeries, nextPoints, status, errorMessages, historyProvider) {
+  if (
+    !previousSeries ||
+    previousSeries.status !== status ||
+    previousSeries.historyProvider !== historyProvider
+  ) {
     return true;
   }
   const previousPoints = previousSeries.points || [];
@@ -136,8 +227,8 @@ const fxStarts = [
     : HISTORY_START,
 ];
 const [eurUsd, gbpEur] = await Promise.all([
-  fetchHistory("EURUSD=X", fxStarts[0]),
-  fetchHistory("GBPEUR=X", fxStarts[1]),
+  fetchYahooHistory("EURUSD=X", fxStarts[0]),
+  fetchYahooHistory("GBPEUR=X", fxStarts[1]),
 ]);
 const rates = {
   usd: normalizeAndMerge(previousSeries["FX:EURUSD=X"]?.sourcePoints, eurUsd.points),
@@ -160,11 +251,17 @@ let materialChange = !previous;
 
 for (const source of config.sources) {
   const oldSeries = previousSeries[source.instrumentKey];
-  const fromDate = fromDateForSeries(oldSeries);
+  const historyProvider = historyProviderFor(source);
+  const providerChanged = oldSeries?.historyProvider
+    ? oldSeries.historyProvider !== historyProvider
+    : historyProvider !== "yahoo-finance";
+  const fromDate = providerChanged || !oldSeries
+    ? HISTORY_START
+    : fromDateForSeries(oldSeries);
   try {
-    const refreshed = await fetchHistory(source.symbol, fromDate);
+    const refreshed = await fetchSourceHistory(source, fromDate);
     const candidates = normalizeAndMerge(
-      oldSeries?.rawPoints,
+      providerChanged ? [] : oldSeries?.rawPoints,
       refreshed.points,
     );
     const convertedPoints = candidates.map((point) => {
@@ -183,24 +280,33 @@ for (const source of config.sources) {
     });
     const nextSeries = {
       name: source.name,
-      symbol: source.symbol,
+      symbol: refreshed.symbol || source.symbol,
       sourceCurrency: refreshed.sourceCurrency,
       currency: config.targetCurrency,
+      historyProvider: refreshed.provider,
+      sourceUrl: refreshed.sourceUrl || null,
       status: "complete",
       rawPoints: candidates,
       points: convertedPoints,
       lastDate: convertedPoints.at(-1).date,
     };
-    materialChange = quoteSeriesChanged(oldSeries, convertedPoints, "complete", []) || materialChange;
+    materialChange = quoteSeriesChanged(
+      oldSeries,
+      convertedPoints,
+      "complete",
+      [],
+      refreshed.provider,
+    ) || materialChange;
     series[source.instrumentKey] = nextSeries;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    const historySymbol = source.history?.citiCode || source.symbol;
     errors.push({
       instrumentKey: source.instrumentKey,
-      symbol: source.symbol,
+      symbol: historySymbol,
       message,
     });
-    console.error(`History refresh failed for ${source.symbol}: ${message}`);
+    console.error(`History refresh failed for ${historySymbol}: ${message}`);
     if (oldSeries) {
       series[source.instrumentKey] = {
         ...oldSeries,
