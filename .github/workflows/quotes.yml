@@ -53,6 +53,9 @@ jobs:
         with:
           path: .
 
+      - name: Wait for artifact propagation
+        run: sleep 10
+
       - name: Deploy refreshed Pages
         id: deployment
         uses: actions/deploy-pages@v4
