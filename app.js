@@ -40,6 +40,7 @@
     quoteFeed: {
       status: "loading",
       checkedAt: null,
+      lastPolledAt: null,
       sourceCount: 0,
       staleCount: 0,
       errorCount: 0,
@@ -438,7 +439,7 @@
 
     const feed = app.quoteFeed;
     button.disabled = feed.status === "loading";
-    button.textContent = feed.status === "loading" ? "Checking…" : "Refresh prices";
+    button.textContent = feed.status === "loading" ? "Checking…" : "Check latest prices";
     const intervalSelect = $("quote-refresh-interval");
     if (intervalSelect) {
       intervalSelect.value = String(
@@ -456,9 +457,11 @@
       return;
     }
     if (feed.status === "ready") {
-      status.textContent = `${feed.sourceCount} published prices checked ${
+      status.textContent = `${feed.sourceCount} published prices; snapshot ${
         formatDateTime(feed.checkedAt)
-      }. Checking every ${app.portfolio.preferences.quoteRefreshMinutes} min while open.`;
+      }, last checked ${formatDateTime(feed.lastPolledAt)}. Checking every ${
+        app.portfolio.preferences.quoteRefreshMinutes
+      } min while open.`;
       return;
     }
     if (feed.status === "cached") {
@@ -504,6 +507,7 @@
         throw new Error("Quote feed has an invalid shape.");
       }
       const checkedAt = Logic.canonicalDatetime(payload.checkedAt) || new Date().toISOString();
+      const previousCheckedAt = app.quoteFeed.checkedAt;
       const quotes = {};
       for (const raw of payload.quotes) {
         const quote = normalizePublishedQuote(raw, checkedAt);
@@ -521,6 +525,7 @@
       app.quoteFeed = {
         status: payload.status === "partial" ? "partial" : "ready",
         checkedAt,
+        lastPolledAt: new Date().toISOString(),
         sourceCount: Object.keys(quotes).length,
         staleCount: Object.values(quotes).filter((quote) => quote.stale).length,
         errorCount: Array.isArray(payload.errors) ? payload.errors.length : 0,
@@ -539,12 +544,18 @@
       );
       renderAll();
       if (announce) {
-        showToast(
-          app.quoteFeed.status === "partial"
-            ? "Quotes refreshed with some stale or unavailable prices."
-            : `Refreshed ${app.quoteFeed.sourceCount} published prices.`,
-          app.quoteFeed.status === "partial",
-        );
+        if (previousCheckedAt === checkedAt) {
+          showToast(`No newer quote values yet. Last check: ${
+            formatDateTime(app.quoteFeed.lastPolledAt)
+          }; snapshot: ${formatDateTime(checkedAt)}.`);
+        } else {
+          showToast(
+            app.quoteFeed.status === "partial"
+              ? "Quotes refreshed with some stale or unavailable prices."
+              : `Refreshed ${app.quoteFeed.sourceCount} published prices.`,
+            app.quoteFeed.status === "partial",
+          );
+        }
       }
       return true;
     } catch (error) {
@@ -552,6 +563,7 @@
       app.quoteFeed = {
         ...app.quoteFeed,
         status: "unavailable",
+        lastPolledAt: new Date().toISOString(),
         message: hadPublishedQuotes
           ? `Refresh failed; showing the last loaded prices. ${error.message}`
           : "Published prices are unavailable right now. Manual quotes still work.",

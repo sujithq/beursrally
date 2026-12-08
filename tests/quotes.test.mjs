@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { convertToEur, extractYahooQuote, lastFinite } from "../scripts/quote-utils.mjs";
+import {
+  convertToEur,
+  extractYahooQuote,
+  lastFinite,
+  quotesMateriallyChanged,
+} from "../scripts/quote-utils.mjs";
 
 test("extracts a regular market quote and normalizes GBX to GBP", () => {
   const quote = extractYahooQuote({
@@ -70,4 +75,36 @@ test("rejects conversion when the required FX rate is unavailable", () => {
 test("lastFinite ignores null and zero values", () => {
   assert.equal(lastFinite([null, 0, 12.5, null]), 12.5);
   assert.equal(lastFinite([null, 0]), null);
+});
+
+test("ignores timestamp-only quote snapshot refreshes", () => {
+  const previous = {
+    status: "complete",
+    targetCurrency: "EUR",
+    quotes: [{
+      instrumentKey: "ISIN:US0079031078::EUR",
+      symbol: "AMD",
+      price: 395,
+      currency: "EUR",
+      sourcePrice: 428.69,
+      sourceCurrency: "USD",
+      asOf: "2026-12-07T21:00:00.000Z",
+      exchange: "NMS",
+      stale: false,
+    }],
+    errors: [],
+  };
+  const next = {
+    ...previous,
+    checkedAt: "2026-12-08T13:00:00.000Z",
+    quotes: previous.quotes.map((quote) => ({
+      ...quote,
+      asOf: "2026-12-08T13:00:00.000Z",
+      fetchedAt: "2026-12-08T13:00:00.000Z",
+    })),
+  };
+
+  assert.equal(quotesMateriallyChanged(previous, next), false);
+  next.quotes[0] = { ...next.quotes[0], price: 396 };
+  assert.equal(quotesMateriallyChanged(previous, next), true);
 });

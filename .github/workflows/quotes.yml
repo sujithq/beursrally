@@ -2,7 +2,7 @@ name: Refresh market quotes
 
 on:
   schedule:
-    - cron: "30 21 * * 1-5"
+    - cron: "*/5 8-21 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -34,9 +34,11 @@ jobs:
         run: node scripts/update-quotes.mjs
 
       - name: Commit published quotes
+        id: publish_quote
         run: |
           if git diff --quiet -- quotes.json; then
             echo "quotes.json is unchanged"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
@@ -44,18 +46,23 @@ jobs:
           git add quotes.json
           git commit -m "Refresh market quotes"
           git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Configure Pages
+        if: steps.publish_quote.outputs.changed == 'true'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
+        if: steps.publish_quote.outputs.changed == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: .
 
       - name: Wait for artifact propagation
+        if: steps.publish_quote.outputs.changed == 'true'
         run: sleep 10
 
       - name: Deploy refreshed Pages
+        if: steps.publish_quote.outputs.changed == 'true'
         id: deployment
         uses: actions/deploy-pages@v4

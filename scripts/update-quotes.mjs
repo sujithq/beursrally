@@ -1,5 +1,9 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { convertToEur, extractYahooQuote } from "./quote-utils.mjs";
+import {
+  convertToEur,
+  extractYahooQuote,
+  quotesMateriallyChanged,
+} from "./quote-utils.mjs";
 
 const rootUrl = new URL("../", import.meta.url);
 const sourceConfigUrl = new URL("quote-sources.json", rootUrl);
@@ -140,6 +144,11 @@ const payload = {
   quotes,
   errors,
 };
+
+if (!quotesMateriallyChanged(previous, payload)) {
+  console.log("No material quote change; kept the published snapshot unchanged.");
+  process.exit(0);
+}
 
 await writeFile(outputUrl, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
 console.log(

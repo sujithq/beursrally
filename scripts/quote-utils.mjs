@@ -78,3 +78,38 @@ export function convertToEur(quote, rates) {
 
   return Number((quote.sourcePrice * multiplier).toFixed(8));
 }
+
+export function quotesMateriallyChanged(previous, next) {
+  if (!previous) {
+    return true;
+  }
+  if (previous.status !== next.status || previous.targetCurrency !== next.targetCurrency) {
+    return true;
+  }
+  const previousByKey = new Map((previous.quotes || []).map((quote) => [quote.instrumentKey, quote]));
+  const nextByKey = new Map((next.quotes || []).map((quote) => [quote.instrumentKey, quote]));
+  if (previousByKey.size !== nextByKey.size) {
+    return true;
+  }
+  for (const [key, quote] of nextByKey) {
+    const oldQuote = previousByKey.get(key);
+    if (!oldQuote) {
+      return true;
+    }
+    const fields = [
+      "symbol",
+      "price",
+      "currency",
+      "sourcePrice",
+      "sourceCurrency",
+      "exchange",
+      "stale",
+    ];
+    if (fields.some((field) => oldQuote[field] !== quote[field])) {
+      return true;
+    }
+  }
+  const previousErrors = (previous.errors || []).map((error) => error.instrumentKey).sort();
+  const nextErrors = (next.errors || []).map((error) => error.instrumentKey).sort();
+  return JSON.stringify(previousErrors) !== JSON.stringify(nextErrors);
+}
