@@ -1,7 +1,8 @@
 # Keystone Portfolio
 
 A polished, dependency-free stock portfolio tracker that runs entirely in the browser. There is no
-backend, account, telemetry, package install, market-price service, or network dependency.
+application backend, account, telemetry, package install, or secret API key. The hosted app reads a
+public scheduled quote snapshot; all portfolio data remains local.
 
 ## GitHub Pages
 
@@ -11,6 +12,8 @@ the calculation tests and deploys the repository root through
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 The account's verified custom-domain alias is also live at
 [quintelier.dev/beursrally](https://quintelier.dev/beursrally/).
+The separate [`Refresh market quotes`](.github/workflows/quotes.yml) workflow updates
+[`quotes.json`](quotes.json) on weekdays and can also be run manually.
 
 ## Open the app
 
@@ -35,7 +38,9 @@ all local scripts loaded under `file:`.
 - Holdings show shares owned, weighted average buy price excluding fees, all-in break-even, invested
   capital, current quote, current value, unrealized amount, and unrealized percent.
 - Every holding has an SVG performance chart comparing invested capital with market value at the
-  latest manually maintained quote.
+  latest effective quote.
+- Published prices load automatically from `quotes.json`; users can refresh them in the app and can
+  still save or restore manual quotes per holding.
 - Search and filter transactions by text, side, status, and currency.
 - JSON backup export/import, field-level validation, oversell validation, accessible native dialogs,
   responsive desktop/mobile layouts, and a genuine empty state.
@@ -51,16 +56,36 @@ the visible portfolio change. All data remains scoped to that browser/profile an
 Browser cleanup, a private profile, or switching browsers/origins can remove or hide local data.
 Use **Export** regularly and keep the JSON file private. The app has no recovery service.
 
+## Scheduled quote feed
+
+- [`quote-sources.json`](quote-sources.json) maps the current ISIN holdings to market symbols.
+- [`scripts/update-quotes.mjs`](scripts/update-quotes.mjs) fetches best-effort latest regular-market
+  prices from the keyless Yahoo Finance chart endpoint, converts USD prices to EUR, and writes
+  [`quotes.json`](quotes.json). GBP pence/FX normalization is tested explicitly.
+- The feed is refreshed by [`.github/workflows/quotes.yml`](.github/workflows/quotes.yml) at 21:30 UTC
+  on weekdays and through manual workflow dispatch. It commits only the public price snapshot.
+- Automatic quote timestamps and stale states are shown in the dashboard. A refresh failure keeps the
+  previous quote only when one exists and labels it stale.
+- A locally saved manual quote always takes precedence. The holding dialog can return that instrument
+  to the scheduled quote without touching transaction history.
+- The direct `file:` build cannot reliably fetch `quotes.json`; it remains fully usable with manual
+  quotes.
+
+Provider: [Yahoo Finance](https://finance.yahoo.com/). This is a best-effort data convenience, not a
+real-time, guaranteed, or independently verified market-data service. If a new instrument is added,
+add its verified symbol to `quote-sources.json`; otherwise the holding remains manual-quote only.
+
 ## Calculation model
 
 - Only `executed` transactions affect open holdings.
-- Each currency is isolated. The app does **not** fetch rates or sum EUR and USD as if they were equal.
+- Transaction currencies remain isolated. Published market prices are converted to EUR before
+  storage, so USD quotes can be compared with EUR investment totals without mixing raw currencies.
 - Average buy price is gross purchase basis divided by remaining shares, excluding fees.
 - All-in break-even includes remaining proportional purchase fees.
 - A sell proportionally reduces remaining gross and fee basis. Its own sell fee reduces net proceeds
   but is not added to the remaining holding basis; realized P/L is not tracked.
 - Pending/cancelled entries remain visible but do not affect holdings.
-- Quotes are manual snapshots and do not alter historical transactions.
+- Published and manual quotes are snapshots and do not alter historical transactions.
 
 The screenshot example is represented with consistent EUR settlement values. It contains three
 Akamai entries and a removable manual quote; the first two same-day transactions are deliberately
@@ -81,6 +106,12 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - currency separation
   - oversell rejection
   - quote-driven timeline values
+- `node --test tests/quotes.test.mjs` — **5 focused quote tests passed**
+  - GBX/GBP normalization
+  - latest finite close fallback
+  - USD and GBP to EUR conversion
+  - missing-FX failure behavior
+- `node scripts/update-quotes.mjs` — **12 prices published with 0 refresh errors**
 - Preview server responded successfully at `http://127.0.0.1:4173/`.
 - Playwright browser checks completed at 1440×1000 and 390×844:
   - no browser console errors or horizontal overflow
@@ -94,13 +125,19 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - holding detail rendered six native SVG chart points and updated on quote save
   - JSON export contained 3 transactions and 1 quote; importing the same backup skipped all
     3 exact duplicates and disabled the import action
+  - an imported AMD holding immediately used the published EUR quote, a saved manual override
+    remained authoritative after feed refresh, and **Use scheduled quote** restored the automatic
+    price
 - Direct `file:` loading was inspected through local Edge DevTools: `logic.js`, `storage.js`, and
   `app.js` loaded, with `Saved with IndexedDB` and no storage warning.
 
 ## Limitations
 
-- No FX conversion, live quote feed, tax-lot accounting, realized-gain reporting, corporate actions,
-  dividends, or cross-device synchronization.
+- Quotes are daily/best-effort rather than real-time. The source provider can change symbols,
+  currencies, coverage, or availability; unmapped instruments remain manual.
+- Historical transaction FX, tax lots, realized-gain reporting, corporate actions, dividends, and
+  cross-device synchronization are not modeled.
+- Scheduled prices should not be treated as an execution or authoritative NAV source.
 - Currency symbols/formatting follow the browser locale; calculations retain decimal input values.
 - Data is local to one browser/profile. Export JSON before clearing browser storage or changing
   devices.

@@ -232,9 +232,14 @@
                 </div>
               </div>
               <div id="allocation-content"></div>
-              <div class="manual-quote-note">
+              <div class="manual-quote-note" id="quote-feed-note">
                 <svg aria-hidden="true"><use href="#icon-info"/></svg>
-                <p>Quotes are maintained by you. No market feed or automatic pricing runs.</p>
+                <div class="quote-feed-copy">
+                  <p id="quote-feed-status">Checking published market quotes…</p>
+                  <button class="text-button quote-refresh-button" type="button" id="refresh-quotes-button">
+                    Refresh prices
+                  </button>
+                </div>
               </div>
             </aside>
           </div>
@@ -498,9 +503,9 @@
       </section>
       <section class="quote-section" aria-labelledby="quote-form-heading">
         <div>
-          <p class="eyebrow">Manual pricing</p>
+          <p class="eyebrow">Manual override</p>
           <h3 id="quote-form-heading">Update current quote</h3>
-          <p class="section-copy">This quote is used for the current value and chart. It never changes purchase records.</p>
+          <p class="section-copy">Scheduled quotes update automatically. Saving here creates a local manual override without changing purchase records.</p>
         </div>
         <form class="quote-form" id="quote-form" novalidate>
           <label class="field">
@@ -508,7 +513,12 @@
             <input id="holding-quote" type="number" min="0" step="any" inputmode="decimal" required>
             <small class="field-error" id="quote-error"></small>
           </label>
-          <button class="button button-primary" type="submit">Save quote</button>
+          <div class="quote-form-actions">
+            <button class="button button-secondary" type="button" id="use-published-quote-button" hidden>
+              Use scheduled quote
+            </button>
+            <button class="button button-primary" type="submit">Save override</button>
+          </div>
         </form>
       </section>
     </div>

@@ -1,0 +1,80 @@
+const FINITE_PRICE_EPSILON = 1e-12;
+
+export function lastFinite(values) {
+  if (!Array.isArray(values)) {
+    return null;
+  }
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    const value = Number(values[index]);
+    if (Number.isFinite(value) && value > FINITE_PRICE_EPSILON) {
+      return value;
+    }
+  }
+  return null;
+}
+
+export function extractYahooQuote(chartResponse) {
+  const result = chartResponse?.chart?.result?.[0];
+  if (!result?.meta) {
+    throw new Error(`Yahoo Finance returned no chart result: ${chartResponse?.chart?.error?.description || "unknown error"}`);
+  }
+
+  const meta = result.meta;
+  const regularPrice = Number(meta.regularMarketPrice);
+  const closePrice = lastFinite(result.indicators?.quote?.[0]?.close);
+  const price = Number.isFinite(regularPrice) && regularPrice > FINITE_PRICE_EPSILON
+    ? regularPrice
+    : closePrice;
+  if (!Number.isFinite(price) || price <= FINITE_PRICE_EPSILON) {
+    throw new Error(`Yahoo Finance returned no usable price for ${meta.symbol || "unknown symbol"}`);
+  }
+
+  const marketTime = Number(meta.regularMarketTime);
+  const timestamps = result.timestamp || [];
+  const fallbackTime = timestamps.length ? Number(timestamps[timestamps.length - 1]) : NaN;
+  const asOfUnix = Number.isFinite(marketTime) ? marketTime : fallbackTime;
+  if (!Number.isFinite(asOfUnix)) {
+    throw new Error(`Yahoo Finance returned no market timestamp for ${meta.symbol || "unknown symbol"}`);
+  }
+
+  const rawCurrency = String(meta.currency || "");
+  let currency = rawCurrency.toUpperCase();
+  let normalizedPrice = price;
+  if (rawCurrency === "GBp" || currency === "GBX" || currency === "GBPX") {
+    currency = "GBP";
+    normalizedPrice /= 100;
+  }
+  if (!currency) {
+    throw new Error(`Yahoo Finance returned no currency for ${meta.symbol || "unknown symbol"}`);
+  }
+
+  return {
+    symbol: meta.symbol,
+    sourcePrice: normalizedPrice,
+    sourceCurrency: currency,
+    asOf: new Date(asOfUnix * 1000).toISOString(),
+    exchange: meta.exchangeName || "",
+    instrumentType: meta.instrumentType || "",
+  };
+}
+
+export function convertToEur(quote, rates) {
+  let multiplier = 1;
+  if (quote.sourceCurrency === "EUR") {
+    multiplier = 1;
+  } else if (quote.sourceCurrency === "USD") {
+    if (!Number.isFinite(rates.usdPerEur) || rates.usdPerEur <= 0) {
+      throw new Error("USD/EUR conversion is unavailable");
+    }
+    multiplier = 1 / rates.usdPerEur;
+  } else if (quote.sourceCurrency === "GBP") {
+    if (!Number.isFinite(rates.eurPerGbp) || rates.eurPerGbp <= 0) {
+      throw new Error("GBP/EUR conversion is unavailable");
+    }
+    multiplier = rates.eurPerGbp;
+  } else {
+    throw new Error(`Unsupported source currency ${quote.sourceCurrency}`);
+  }
+
+  return Number((quote.sourcePrice * multiplier).toFixed(8));
+}

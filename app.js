@@ -25,6 +25,15 @@
     importPlan: null,
     highlightedTransactionId: null,
     storageMessage: "",
+    publishedQuotes: {},
+    quoteFeed: {
+      status: "loading",
+      checkedAt: null,
+      sourceCount: 0,
+      staleCount: 0,
+      errorCount: 0,
+      message: "",
+    },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -173,7 +182,13 @@
   }
 
   function allHoldings() {
-    return Logic.calculateHoldings(app.portfolio.transactions, app.portfolio.quotes);
+    const effectiveQuotes = { ...app.publishedQuotes };
+    for (const [key, quote] of Object.entries(app.portfolio.quotes)) {
+      if (!effectiveQuotes[key] || quote.source === "user") {
+        effectiveQuotes[key] = quote;
+      }
+    }
+    return Logic.calculateHoldings(app.portfolio.transactions, effectiveQuotes);
   }
 
   function transactionById(id) {
@@ -260,6 +275,137 @@
     } catch (error) {
       app.storageMessage = error.message;
       updateStorageUi("error");
+    }
+  }
+
+  function normalizePublishedQuote(raw, fallbackCheckedAt) {
+    const key = Logic.cleanText(raw && raw.instrumentKey);
+    const price = Number(raw && raw.price);
+    const currency = Logic.normalizeCurrency(raw && raw.currency);
+    if (!key || !Number.isFinite(price) || price <= 0 || !/^[A-Z]{3}$/.test(currency)) {
+      return null;
+    }
+    return {
+      ...raw,
+      key,
+      price,
+      currency,
+      source: "published",
+      stale: raw.stale === true,
+      asOf: Logic.canonicalDatetime(raw.asOf) || fallbackCheckedAt,
+      updatedAt: Logic.canonicalDatetime(raw.fetchedAt || raw.checkedAt) || fallbackCheckedAt,
+    };
+  }
+
+  function updateQuoteFeedUi() {
+    const status = $("quote-feed-status");
+    const button = $("refresh-quotes-button");
+    const note = $("quote-feed-note");
+    if (!status || !button || !note) {
+      return;
+    }
+
+    const feed = app.quoteFeed;
+    button.disabled = feed.status === "loading";
+    button.textContent = feed.status === "loading" ? "Checking…" : "Refresh prices";
+    note.classList.toggle(
+      "is-warning",
+      ["partial", "unavailable"].includes(feed.status),
+    );
+
+    if (feed.status === "loading") {
+      status.textContent = "Checking published market quotes…";
+      return;
+    }
+    if (feed.status === "ready") {
+      status.textContent = `${feed.sourceCount} published prices checked ${
+        formatDateTime(feed.checkedAt)
+      }. Manual quotes override them.`;
+      return;
+    }
+    if (feed.status === "partial") {
+      status.textContent = `${feed.sourceCount - feed.staleCount} fresh, ${feed.staleCount} stale, ${
+        feed.errorCount
+      } unavailable. Manual quotes remain available.`;
+      return;
+    }
+    status.textContent = feed.message ||
+      "Published prices are unavailable. Manual quote entry remains available.";
+  }
+
+  async function refreshPublishedQuotes({ announce = false } = {}) {
+    if (window.location.protocol === "file:") {
+      app.quoteFeed = {
+        ...app.quoteFeed,
+        status: "unavailable",
+        message: "Scheduled prices are available in the hosted app; manual quotes still work here.",
+      };
+      updateQuoteFeedUi();
+      return false;
+    }
+
+    app.quoteFeed.status = "loading";
+    app.quoteFeed.message = "";
+    updateQuoteFeedUi();
+
+    try {
+      const response = await fetch(new URL("quotes.json", document.baseURI), {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) {
+        throw new Error(`Quote feed returned HTTP ${response.status}.`);
+      }
+
+      const payload = await response.json();
+      if (!Array.isArray(payload.quotes)) {
+        throw new Error("Quote feed has an invalid shape.");
+      }
+      const checkedAt = Logic.canonicalDatetime(payload.checkedAt) || new Date().toISOString();
+      const quotes = {};
+      for (const raw of payload.quotes) {
+        const quote = normalizePublishedQuote(raw, checkedAt);
+        if (quote) {
+          quotes[quote.key] = quote;
+        }
+      }
+      if (!Object.keys(quotes).length) {
+        throw new Error("Quote feed contained no valid prices.");
+      }
+
+      app.publishedQuotes = quotes;
+      app.quoteFeed = {
+        status: payload.status === "partial" ? "partial" : "ready",
+        checkedAt,
+        sourceCount: Object.keys(quotes).length,
+        staleCount: Object.values(quotes).filter((quote) => quote.stale).length,
+        errorCount: Array.isArray(payload.errors) ? payload.errors.length : 0,
+        message: "",
+      };
+      renderAll();
+      if (announce) {
+        showToast(
+          app.quoteFeed.status === "partial"
+            ? "Quotes refreshed with some stale or unavailable prices."
+            : `Refreshed ${app.quoteFeed.sourceCount} published prices.`,
+          app.quoteFeed.status === "partial",
+        );
+      }
+      return true;
+    } catch (error) {
+      const hadPublishedQuotes = Object.keys(app.publishedQuotes).length > 0;
+      app.quoteFeed = {
+        ...app.quoteFeed,
+        status: "unavailable",
+        message: hadPublishedQuotes
+          ? `Refresh failed; showing the last loaded prices. ${error.message}`
+          : "Published prices are unavailable right now. Manual quotes still work.",
+      };
+      updateQuoteFeedUi();
+      if (announce) {
+        showToast(error.message, true);
+      }
+      return false;
     }
   }
 
@@ -483,9 +629,12 @@
           holding.unrealizedGain,
           holding.currency,
         )}`;
-      const quoteSubtext = holding.quote
-        ? `Updated ${formatDate(holding.quote.updatedAt)}`
-        : "Set quote";
+      const quoteDate = holding.quote && (holding.quote.asOf || holding.quote.updatedAt);
+      const quoteSubtext = !holding.quote
+        ? "Set quote"
+        : holding.quote.source === "published"
+          ? `${holding.quote.stale ? "Auto stale" : "Auto"} · ${formatDate(quoteDate)}`
+          : `Manual · ${formatDate(quoteDate)}`;
       return `
         <article class="holding-row" role="listitem" data-holding-key="${escapeHtml(holding.key)}">
           <div class="holding-identity">
@@ -759,6 +908,7 @@
       (transaction) => transaction.source === "example",
     ) || Object.values(app.portfolio.quotes).some((quote) => quote.source === "example");
     $("remove-example-button").hidden = !hasExamples;
+    updateQuoteFeedUi();
   }
 
   function clearTransactionErrors() {
@@ -1055,6 +1205,10 @@
     $("holding-quote").value = holding.currentQuote == null ? "" : String(holding.currentQuote);
     $("quote-error").textContent = "";
     $("holding-quote").removeAttribute("aria-invalid");
+    const manualQuote = app.portfolio.quotes[holding.key];
+    $("use-published-quote-button").hidden = !(
+      app.publishedQuotes[holding.key] && manualQuote && manualQuote.source === "user"
+    );
 
     const unrealizedValue = holding.unrealizedGain == null
       ? "—"
@@ -1072,7 +1226,13 @@
       ["Invested capital", formatMoney(holding.investedCapital, holding.currency), "Remaining cost basis"],
       ["Current quote", holding.currentQuote == null
         ? "—"
-        : formatPrice(holding.currentQuote, holding.currency), "Manually maintained"],
+        : formatPrice(holding.currentQuote, holding.currency), holding.quote
+        ? (holding.quote.source === "published"
+          ? `${holding.quote.stale ? "Stale auto quote" : "Published quote"} · ${formatDate(
+            holding.quote.asOf || holding.quote.updatedAt,
+          )}`
+          : "Manual override")
+        : "No quote"],
       ["Current value", holding.currentValue == null
         ? "—"
         : formatMoney(holding.currentValue, holding.currency), "Shares × quote"],
@@ -1244,6 +1404,26 @@
     }, "Current quote saved locally.");
     if (success) {
       const updated = allHoldings().find((item) => item.key === app.activeHoldingKey);
+      if (updated) {
+        renderHoldingDialog(updated);
+      }
+    }
+  }
+
+  async function usePublishedQuote() {
+    const holdingKey = app.activeHoldingKey;
+    if (!holdingKey || !app.publishedQuotes[holdingKey]) {
+      showToast("No scheduled quote is available for this holding.", true);
+      return;
+    }
+    const quotes = { ...app.portfolio.quotes };
+    delete quotes[holdingKey];
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      quotes,
+    }, "Manual override removed; scheduled quote restored.");
+    if (success) {
+      const updated = allHoldings().find((item) => item.key === holdingKey);
       if (updated) {
         renderHoldingDialog(updated);
       }
@@ -1620,6 +1800,9 @@
     $("load-example-button").addEventListener("click", loadExamples);
     $("load-example-inline-button").addEventListener("click", loadExamples);
     $("remove-example-button").addEventListener("click", removeExamples);
+    $("refresh-quotes-button").addEventListener("click", () => {
+      void refreshPublishedQuotes({ announce: true });
+    });
 
     $("export-button").addEventListener("click", exportBackup);
     $("import-button").addEventListener("click", () => $("backup-file-input").click());
@@ -1675,6 +1858,7 @@
       }
     });
     $("quote-form").addEventListener("submit", saveQuote);
+    $("use-published-quote-button").addEventListener("click", usePublishedQuote);
     $("holding-quote").addEventListener("input", () => {
       $("quote-error").textContent = "";
       $("holding-quote").removeAttribute("aria-invalid");
@@ -1719,6 +1903,7 @@
     if (window.location.hash === "#transactions") {
       setView("transactions");
     }
+    void refreshPublishedQuotes();
   }
 
   document.addEventListener("DOMContentLoaded", boot);

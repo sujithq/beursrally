@@ -37,6 +37,7 @@ jobs:
           node --check storage.js
           node --check app.js
           node tests.js
+          node --test tests/quotes.test.mjs
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "targetCurrency": "EUR",
+  "provider": "Yahoo Finance chart API",
+  "sources": [
+    {
+      "instrumentKey": "ISIN:US00971T1016::EUR",
+      "name": "Akamai Technologies",
+      "symbol": "AKAM",
+      "sourceCurrency": "USD"
+    },
+    {
+      "instrumentKey": "ISIN:US5007541064::EUR",
+      "name": "Kraft Heinz",
+      "symbol": "KHC",
+      "sourceCurrency": "USD"
+    },
+    {
+      "instrumentKey": "ISIN:US5949181045::EUR",
+      "name": "Microsoft",
+      "symbol": "MSFT",
+      "sourceCurrency": "USD"
+    },
+    {
+      "instrumentKey": "ISIN:US67066G1040::EUR",
+      "name": "NVIDIA",
+      "symbol": "NVDA",
+      "sourceCurrency": "USD"
+    },
+    {
+      "instrumentKey": "ISIN:US0079031078::EUR",
+      "name": "Advanced Micro Devices",
+      "symbol": "AMD",
+      "sourceCurrency": "USD"
+    },
+    {
+      "instrumentKey": "ISIN:BE0003837540::EUR",
+      "name": "Atenor",
+      "symbol": "ATEB.BR",
+      "sourceCurrency": "EUR"
+    },
+    {
+      "instrumentKey": "ISIN:BE0974268972::EUR",
+      "name": "Bpost",
+      "symbol": "BPOST.BR",
+      "sourceCurrency": "EUR"
+    },
+    {
+      "instrumentKey": "ISIN:IE00B4L5Y983::EUR",
+      "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
+      "symbol": "IWDA.AS",
+      "sourceCurrency": "EUR"
+    },
+    {
+      "instrumentKey": "ISIN:IE00BMG6Z448::EUR",
+      "name": "iShares MSCI EM ex China UCITS ETF USD Acc",
+      "symbol": "EXCH.AS",
+      "sourceCurrency": "USD"
+    },
+    {
+      "instrumentKey": "ISIN:IE00BLPK3577::EUR",
+      "name": "WisdomTree Cybersecurity UCITS USD Acc ETF",
+      "symbol": "IE00BLPK3577.SG",
+      "sourceCurrency": "EUR"
+    },
+    {
+      "instrumentKey": "ISIN:IE00B23S7K36::EUR",
+      "name": "BNY Mellon Brazil Equity A EUR",
+      "symbol": "HZ5R.MU",
+      "sourceCurrency": "EUR"
+    },
+    {
+      "instrumentKey": "ISIN:IE00B3XXRP09::EUR",
+      "name": "Vanguard S&P 500 UCITS ETF USD Dis",
+      "symbol": "VUSA.DE",
+      "sourceCurrency": "EUR"
+    }
+  ]
+}

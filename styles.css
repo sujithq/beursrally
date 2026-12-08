@@ -1066,6 +1066,20 @@
     line-height: 1.5;
   }
 
+  .quote-feed-copy {
+    min-width: 0;
+  }
+
+  .quote-feed-copy .quote-refresh-button {
+    min-height: 24px;
+    padding: 4px 0 0;
+    font-size: 0.68rem;
+  }
+
+  .manual-quote-note.is-warning {
+    color: var(--warning);
+  }
+
   .recent-list {
     display: grid;
   }
@@ -1789,9 +1803,16 @@
 
   .quote-form {
     display: grid;
-    grid-template-columns: minmax(130px, 1fr) auto;
+    grid-template-columns: minmax(130px, 1fr);
     align-items: end;
     gap: 9px;
+  }
+
+  .quote-form-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   .quote-form .field span strong {
@@ -2499,7 +2520,8 @@
       grid-template-columns: 1fr;
     }
 
-    .quote-form .button {
+    .quote-form-actions .button {
+      flex: 1;
       width: 100%;
     }
 
