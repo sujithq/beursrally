@@ -1,0 +1,229 @@
+"use strict";
+
+const assert = require("assert");
+const Logic = require("./logic.js");
+
+const tests = [];
+
+function test(name, run) {
+  tests.push({ name, run });
+}
+
+function closeTo(actual, expected, epsilon = 1e-8) {
+  assert.ok(
+    Math.abs(Number(actual) - Number(expected)) <= epsilon,
+    `Expected ${actual} to be within ${epsilon} of ${expected}`,
+  );
+}
+
+function transaction(overrides = {}) {
+  return {
+    id: "tx-1",
+    company: "Akamai Technologies Ord Shs",
+    ticker: "AKAM",
+    isin: "US00971T1016",
+    executedAt: "2026-11-23T16:37:10.000Z",
+    side: "buy",
+    status: "executed",
+    quantity: 2,
+    unitPrice: 10,
+    fees: 1,
+    currency: "EUR",
+    source: "user",
+    ...overrides,
+  };
+}
+
+test("normalizes exact duplicate fingerprint fields", () => {
+  const first = transaction({
+    ticker: " akam ",
+    isin: "us00971t1016",
+    executedAt: "2026-11-23T17:37:10+01:00",
+    side: "BUY",
+    quantity: "59.000",
+    unitPrice: "81.7988135600",
+    fees: "21.890",
+    currency: "eur",
+  });
+  const second = transaction({
+    id: "tx-2",
+    isin: "US00971T1016",
+    executedAt: "2026-11-23T16:37:10.000Z",
+    quantity: 59,
+    unitPrice: 81.79881356,
+    fees: 21.89,
+    currency: "EUR",
+    company: "Akamai (spelling does not affect the fingerprint)",
+    status: "pending",
+  });
+
+  assert.strictEqual(
+    Logic.transactionFingerprint(first),
+    Logic.transactionFingerprint(second),
+  );
+  assert.deepStrictEqual(Logic.findExactDuplicates(second, [first]), [first]);
+});
+
+test("excludes the record being edited from duplicate results", () => {
+  const existing = transaction();
+  assert.strictEqual(
+    Logic.findExactDuplicates(existing, [existing], existing.id).length,
+    0,
+  );
+});
+
+test("requires a near-duplicate only for close same-instrument trades", () => {
+  const existing = transaction({ quantity: 59, unitPrice: 81.8, fees: 21.89 });
+  const likely = transaction({
+    id: "tx-near",
+    executedAt: "2026-11-23T16:42:10.000Z",
+    quantity: 59,
+    unitPrice: 81.81,
+    fees: 22.1,
+  });
+  const distant = transaction({
+    id: "tx-distant",
+    executedAt: "2026-11-25T16:42:10.000Z",
+    quantity: 59,
+    unitPrice: 81.81,
+    fees: 22.1,
+  });
+
+  assert.strictEqual(Logic.isLikelyNearDuplicate(likely, existing), true);
+  assert.strictEqual(Logic.isLikelyNearDuplicate(distant, existing), false);
+  assert.deepStrictEqual(Logic.findExactDuplicates(likely, [existing]), []);
+  assert.deepStrictEqual(Logic.findNearDuplicates(likely, [existing]), [existing]);
+});
+
+test("does not flag different currencies or opposite sides as duplicates", () => {
+  const existing = transaction();
+  assert.strictEqual(
+    Logic.isLikelyNearDuplicate(transaction({ id: "other", currency: "USD" }), existing),
+    false,
+  );
+  assert.strictEqual(
+    Logic.isLikelyNearDuplicate(transaction({ id: "other", side: "sell" }), existing),
+    false,
+  );
+});
+
+test("computes buy and sell transaction totals", () => {
+  assert.deepStrictEqual(
+    Logic.transactionTotal(transaction({ quantity: 2.5, unitPrice: 9.99, fees: 1.25 })),
+    { gross: 24.975, fees: 1.25, cash: 26.225 },
+  );
+  assert.deepStrictEqual(
+    Logic.transactionTotal(transaction({
+      side: "sell",
+      quantity: 2.5,
+      unitPrice: 9.99,
+      fees: 1.25,
+    })),
+    { gross: 24.975, fees: 1.25, cash: 23.725 },
+  );
+});
+
+test("calculates weighted average, fee break-even, value, and unrealized return", () => {
+  const records = [
+    transaction({ id: "buy-1", quantity: 2, unitPrice: 10, fees: 1 }),
+    transaction({ id: "buy-2", quantity: 3, unitPrice: 14, fees: 2 }),
+  ];
+  const key = Logic.holdingKey(records[0]);
+  const holding = Logic.calculateHoldings(records, {
+    [key]: { price: 15, currency: "EUR", updatedAt: "2026-12-01T00:00:00.000Z" },
+  })[0];
+
+  assert.strictEqual(holding.shares, 5);
+  closeTo(holding.averageBuyPrice, 12.4);
+  closeTo(holding.breakEven, 13);
+  closeTo(holding.investedCapital, 65);
+  closeTo(holding.currentValue, 75);
+  closeTo(holding.unrealizedGain, 10);
+  closeTo(holding.unrealizedPercent, (10 / 65) * 100);
+});
+
+test("proportionally removes remaining basis after a sale", () => {
+  const records = [
+    transaction({ id: "buy-1", executedAt: "2026-01-01T10:00:00Z", quantity: 2, unitPrice: 10, fees: 1 }),
+    transaction({ id: "buy-2", executedAt: "2026-01-02T10:00:00Z", quantity: 3, unitPrice: 14, fees: 2 }),
+    transaction({ id: "sell-1", executedAt: "2026-01-03T10:00:00Z", side: "sell", quantity: 2, unitPrice: 18, fees: 1.5 }),
+  ];
+  const holding = Logic.calculateHoldings(records)[0];
+
+  assert.strictEqual(holding.shares, 3);
+  closeTo(holding.averageBuyPrice, 12.4);
+  closeTo(holding.breakEven, 13);
+  closeTo(holding.investedCapital, 39);
+  closeTo(holding.grossBasis, 37.2);
+  closeTo(holding.feeBasis, 1.8);
+});
+
+test("excludes pending and cancelled records from holdings", () => {
+  const records = [
+    transaction({ id: "executed", quantity: 2 }),
+    transaction({ id: "pending", quantity: 8, status: "pending" }),
+    transaction({ id: "cancelled", quantity: 11, status: "cancelled" }),
+  ];
+  const holdings = Logic.calculateHoldings(records);
+
+  assert.strictEqual(holdings.length, 1);
+  assert.strictEqual(holdings[0].shares, 2);
+});
+
+test("keeps currencies separate instead of adding them together", () => {
+  const records = [
+    transaction({ id: "eur", currency: "EUR", quantity: 2 }),
+    transaction({ id: "usd", currency: "USD", quantity: 3 }),
+  ];
+  const holdings = Logic.calculateHoldings(records);
+
+  assert.strictEqual(holdings.length, 2);
+  assert.strictEqual(Logic.portfolioSummary(holdings, "EUR").holdings[0].shares, 2);
+  assert.strictEqual(Logic.portfolioSummary(holdings, "USD").holdings[0].shares, 3);
+  assert.strictEqual(Logic.portfolioSummary(holdings, "GBP").investedCapital, 0);
+});
+
+test("blocks an executed sale that exceeds available shares", () => {
+  const records = [
+    transaction({ id: "buy", executedAt: "2026-01-01T10:00:00Z", quantity: 2 }),
+    transaction({ id: "sell", executedAt: "2026-01-02T10:00:00Z", side: "sell", quantity: 3 }),
+  ];
+  const result = Logic.validatePositionSequence(records);
+
+  assert.strictEqual(result.valid, false);
+  assert.strictEqual(result.available, 2);
+  assert.strictEqual(result.requested, 3);
+});
+
+test("builds a quote-driven evolution timeline", () => {
+  const records = [
+    transaction({ id: "buy-1", executedAt: "2026-01-01T10:00:00Z", quantity: 2, unitPrice: 10, fees: 1 }),
+    transaction({ id: "buy-2", executedAt: "2026-01-02T10:00:00Z", quantity: 3, unitPrice: 14, fees: 2 }),
+  ];
+  const key = Logic.holdingKey(records[0]);
+  const holding = Logic.calculateHoldings(records, { [key]: { price: 15 } })[0];
+  const timeline = Logic.holdingTimeline(holding, 15);
+
+  assert.strictEqual(timeline.length, 2);
+  closeTo(timeline[0].investedCapital, 21);
+  closeTo(timeline[0].marketValue, 30);
+  closeTo(timeline[1].investedCapital, 65);
+  closeTo(timeline[1].marketValue, 75);
+});
+
+let failures = 0;
+for (const { name, run } of tests) {
+  try {
+    run();
+    process.stdout.write(`✓ ${name}\n`);
+  } catch (error) {
+    failures += 1;
+    process.stderr.write(`✗ ${name}\n${error.stack}\n`);
+  }
+}
+
+if (failures) {
+  process.exitCode = 1;
+} else {
+  process.stdout.write(`\n${tests.length} focused tests passed.\n`);
+}

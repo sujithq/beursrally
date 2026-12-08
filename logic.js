@@ -1,0 +1,442 @@
+(function attachPortfolioLogic(root, factory) {
+  const api = factory();
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+
+  root.PortfolioLogic = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function createPortfolioLogic() {
+  "use strict";
+
+  const EPSILON = 1e-9;
+  const NEAR_DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+  function cleanText(value) {
+    return typeof value === "string" ? value.trim() : "";
+  }
+
+  function normalizeCurrency(value) {
+    return cleanText(value).toUpperCase();
+  }
+
+  function normalizeIsin(value) {
+    return cleanText(value).toUpperCase().replace(/[\s-]+/g, "");
+  }
+
+  function normalizeTicker(value) {
+    return cleanText(value).toUpperCase().replace(/\s+/g, "");
+  }
+
+  function instrumentIdentifier(transaction) {
+    const isin = normalizeIsin(transaction && transaction.isin);
+    if (isin) {
+      return `ISIN:${isin}`;
+    }
+
+    const ticker = normalizeTicker(transaction && transaction.ticker);
+    return ticker ? `TICKER:${ticker}` : "";
+  }
+
+  function holdingKey(transaction) {
+    return `${instrumentIdentifier(transaction)}::${normalizeCurrency(transaction.currency)}`;
+  }
+
+  function canonicalDatetime(value) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return date.toISOString();
+  }
+
+  function numberValue(value) {
+    const number = Number(value);
+    return Number.isFinite(number) ? number : Number.NaN;
+  }
+
+  function normalizeDecimal(value) {
+    let raw = cleanText(value == null ? "" : String(value));
+    if (!raw) {
+      return "";
+    }
+
+    if (/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)) {
+      let negative = false;
+      if (raw[0] === "-" || raw[0] === "+") {
+        negative = raw[0] === "-";
+        raw = raw.slice(1);
+      }
+
+      let [whole = "0", fraction = ""] = raw.split(".");
+      whole = whole.replace(/^0+(?=\d)/, "") || "0";
+      fraction = fraction.replace(/0+$/, "");
+      const normalized = fraction ? `${whole}.${fraction}` : whole;
+      return negative && Number(normalized) !== 0 ? `-${normalized}` : normalized;
+    }
+
+    const numeric = numberValue(value);
+    if (!Number.isFinite(numeric)) {
+      return "";
+    }
+    return normalizeDecimal(numeric.toFixed(12));
+  }
+
+  function transactionFingerprint(transaction) {
+    return JSON.stringify([
+      instrumentIdentifier(transaction),
+      canonicalDatetime(transaction.executedAt),
+      cleanText(transaction.side).toLowerCase(),
+      normalizeDecimal(transaction.quantity),
+      normalizeDecimal(transaction.unitPrice),
+      normalizeDecimal(transaction.fees),
+      normalizeCurrency(transaction.currency),
+    ]);
+  }
+
+  function transactionTotal(transaction) {
+    const quantity = numberValue(transaction.quantity);
+    const unitPrice = numberValue(transaction.unitPrice);
+    const fees = numberValue(transaction.fees);
+    const gross = quantity * unitPrice;
+    const isSell = cleanText(transaction.side).toLowerCase() === "sell";
+    return {
+      gross,
+      fees,
+      cash: isSell ? gross - fees : gross + fees,
+    };
+  }
+
+  function findExactDuplicates(candidate, records, excludeId) {
+    const candidateFingerprint = transactionFingerprint(candidate);
+    return records.filter((record) => (
+      record.id !== excludeId &&
+      transactionFingerprint(record) === candidateFingerprint
+    ));
+  }
+
+  function relativeDifference(left, right) {
+    const a = Math.abs(Number(left));
+    const b = Math.abs(Number(right));
+    if (a <= EPSILON && b <= EPSILON) {
+      return 0;
+    }
+    return Math.abs(a - b) / Math.max(a, b);
+  }
+
+  function sameInstrument(left, right) {
+    const leftKey = instrumentIdentifier(left);
+    const rightKey = instrumentIdentifier(right);
+    if (leftKey && leftKey === rightKey) {
+      return true;
+    }
+
+    const leftIsin = normalizeIsin(left.isin);
+    const rightIsin = normalizeIsin(right.isin);
+    if (leftIsin && rightIsin && leftIsin === rightIsin) {
+      return true;
+    }
+
+    const leftTicker = normalizeTicker(left.ticker);
+    const rightTicker = normalizeTicker(right.ticker);
+    return Boolean(leftTicker && rightTicker && leftTicker === rightTicker);
+  }
+
+  function isLikelyNearDuplicate(candidate, record) {
+    if (transactionFingerprint(candidate) === transactionFingerprint(record)) {
+      return false;
+    }
+    if (!sameInstrument(candidate, record)) {
+      return false;
+    }
+    if (cleanText(candidate.side).toLowerCase() !== cleanText(record.side).toLowerCase()) {
+      return false;
+    }
+    if (normalizeCurrency(candidate.currency) !== normalizeCurrency(record.currency)) {
+      return false;
+    }
+
+    const candidateTime = new Date(candidate.executedAt).getTime();
+    const recordTime = new Date(record.executedAt).getTime();
+    if (!Number.isFinite(candidateTime) || !Number.isFinite(recordTime)) {
+      return false;
+    }
+    if (Math.abs(candidateTime - recordTime) > NEAR_DUPLICATE_WINDOW_MS) {
+      return false;
+    }
+
+    const quantityIsClose = relativeDifference(candidate.quantity, record.quantity) <= 0.02;
+    const priceIsClose = relativeDifference(candidate.unitPrice, record.unitPrice) <= 0.05;
+    const cashIsClose = relativeDifference(
+      transactionTotal(candidate).cash,
+      transactionTotal(record).cash,
+    ) <= 0.05;
+
+    return (quantityIsClose && priceIsClose) || cashIsClose;
+  }
+
+  function findNearDuplicates(candidate, records, excludeId) {
+    const exactFingerprints = new Set(
+      findExactDuplicates(candidate, records, excludeId).map(transactionFingerprint),
+    );
+
+    return records.filter((record) => {
+      if (record.id === excludeId) {
+        return false;
+      }
+      const fingerprint = transactionFingerprint(record);
+      return !exactFingerprints.has(fingerprint) && isLikelyNearDuplicate(candidate, record);
+    });
+  }
+
+  function validateTransaction(transaction) {
+    const errors = {};
+    const company = cleanText(transaction.company);
+    const isin = normalizeIsin(transaction.isin);
+    const ticker = normalizeTicker(transaction.ticker);
+    const date = canonicalDatetime(transaction.executedAt);
+    const side = cleanText(transaction.side).toLowerCase();
+    const status = cleanText(transaction.status).toLowerCase();
+    const currency = normalizeCurrency(transaction.currency);
+    const quantity = numberValue(transaction.quantity);
+    const unitPrice = numberValue(transaction.unitPrice);
+    const fees = numberValue(transaction.fees);
+
+    if (!company) {
+      errors.company = "Enter a company or instrument name.";
+    }
+    if (!isin && !ticker) {
+      errors.identifier = "Enter an ISIN or ticker.";
+    }
+    if (isin && !/^[A-Z0-9]{12}$/.test(isin)) {
+      errors.isin = "ISIN must contain 12 letters or numbers.";
+    }
+    if (!date) {
+      errors.executedAt = "Choose a valid execution date and time.";
+    }
+    if (!["buy", "sell"].includes(side)) {
+      errors.side = "Choose buy or sell.";
+    }
+    if (!["executed", "pending", "cancelled"].includes(status)) {
+      errors.status = "Choose a transaction status.";
+    }
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      errors.quantity = "Quantity must be greater than zero.";
+    }
+    if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+      errors.unitPrice = "Unit price must be greater than zero.";
+    }
+    if (!Number.isFinite(fees) || fees < 0) {
+      errors.fees = "Fees cannot be negative.";
+    }
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      errors.currency = "Choose a three-letter currency.";
+    }
+
+    return {
+      valid: Object.keys(errors).length === 0,
+      errors,
+      normalized: {
+        company,
+        isin,
+        ticker,
+        executedAt: date,
+        side,
+        status,
+        quantity,
+        unitPrice,
+        fees,
+        currency,
+      },
+    };
+  }
+
+  function validatePositionSequence(transactions) {
+    const states = new Map();
+    const sorted = [...transactions]
+      .filter((record) => record.status === "executed")
+      .sort((a, b) => {
+        const byDate = new Date(a.executedAt) - new Date(b.executedAt);
+        return byDate || String(a.id).localeCompare(String(b.id));
+      });
+
+    for (const transaction of sorted) {
+      const key = holdingKey(transaction);
+      const current = states.get(key) || 0;
+      const quantity = numberValue(transaction.quantity);
+      const next = transaction.side === "sell" ? current - quantity : current + quantity;
+      if (next < -EPSILON) {
+        return {
+          valid: false,
+          transaction,
+          available: current,
+          requested: quantity,
+          message: `This sale exceeds the ${current} shares available at that point in time.`,
+        };
+      }
+      states.set(key, Math.max(0, next));
+    }
+
+    return { valid: true };
+  }
+
+  function applyExecutedTransaction(state, transaction) {
+    const quantity = numberValue(transaction.quantity);
+    const unitPrice = numberValue(transaction.unitPrice);
+    const fees = numberValue(transaction.fees);
+
+    if (transaction.side === "buy") {
+      state.shares += quantity;
+      state.grossBasis += quantity * unitPrice;
+      state.feeBasis += fees;
+      return;
+    }
+
+    const remaining = Math.max(0, state.shares - quantity);
+    const retainedRatio = state.shares > EPSILON ? remaining / state.shares : 0;
+    state.grossBasis *= retainedRatio;
+    state.feeBasis *= retainedRatio;
+    state.shares = remaining;
+  }
+
+  function calculateHoldings(transactions, quotes) {
+    const quoteStore = quotes || {};
+    const groups = new Map();
+
+    for (const transaction of transactions) {
+      const key = holdingKey(transaction);
+      if (!key || transaction.status !== "executed") {
+        continue;
+      }
+      if (!groups.has(key)) {
+        groups.set(key, []);
+      }
+      groups.get(key).push(transaction);
+    }
+
+    const holdings = [];
+    for (const [key, records] of groups) {
+      const sorted = [...records].sort((a, b) => {
+        const byDate = new Date(a.executedAt) - new Date(b.executedAt);
+        return byDate || String(a.id).localeCompare(String(b.id));
+      });
+      const state = { shares: 0, grossBasis: 0, feeBasis: 0 };
+      for (const transaction of sorted) {
+        applyExecutedTransaction(state, transaction);
+      }
+      if (state.shares <= EPSILON) {
+        continue;
+      }
+
+      const latest = sorted[sorted.length - 1];
+      const quote = quoteStore[key] || null;
+      const quotePrice = quote ? numberValue(quote.price) : Number.NaN;
+      const hasQuote = Number.isFinite(quotePrice) && quotePrice > 0;
+      const investedCapital = state.grossBasis + state.feeBasis;
+      const currentValue = hasQuote ? state.shares * quotePrice : null;
+      const unrealizedGain = hasQuote ? currentValue - investedCapital : null;
+
+      holdings.push({
+        key,
+        instrumentId: instrumentIdentifier(latest),
+        company: latest.company,
+        ticker: latest.ticker,
+        isin: latest.isin,
+        currency: latest.currency,
+        shares: state.shares,
+        averageBuyPrice: state.shares ? state.grossBasis / state.shares : 0,
+        breakEven: state.shares ? investedCapital / state.shares : 0,
+        grossBasis: state.grossBasis,
+        feeBasis: state.feeBasis,
+        investedCapital,
+        quote: hasQuote ? { ...quote, price: quotePrice } : null,
+        currentQuote: hasQuote ? quotePrice : null,
+        currentValue,
+        unrealizedGain,
+        unrealizedPercent: hasQuote && investedCapital > 0
+          ? (unrealizedGain / investedCapital) * 100
+          : null,
+        transactionCount: sorted.length,
+        transactions: sorted,
+      });
+    }
+
+    return holdings.sort((a, b) => {
+      const valueA = a.currentValue ?? a.investedCapital;
+      const valueB = b.currentValue ?? b.investedCapital;
+      return valueB - valueA;
+    });
+  }
+
+  function holdingTimeline(holding, quotePrice) {
+    const state = { shares: 0, grossBasis: 0, feeBasis: 0 };
+    const latestQuote = Number.isFinite(Number(quotePrice))
+      ? Number(quotePrice)
+      : holding.currentQuote;
+
+    return holding.transactions.map((transaction) => {
+      applyExecutedTransaction(state, transaction);
+      const investedCapital = state.grossBasis + state.feeBasis;
+      return {
+        at: transaction.executedAt,
+        shares: state.shares,
+        investedCapital,
+        marketValue: Number.isFinite(latestQuote) ? state.shares * latestQuote : null,
+        side: transaction.side,
+        quantity: numberValue(transaction.quantity),
+      };
+    });
+  }
+
+  function portfolioSummary(holdings, currency) {
+    const selected = holdings.filter((holding) => holding.currency === currency);
+    const priced = selected.filter((holding) => holding.currentValue != null);
+    const investedCapital = selected.reduce(
+      (total, holding) => total + holding.investedCapital,
+      0,
+    );
+    const marketValue = priced.reduce((total, holding) => total + holding.currentValue, 0);
+    const pricedBasis = priced.reduce((total, holding) => total + holding.investedCapital, 0);
+    const unrealizedGain = marketValue - pricedBasis;
+
+    return {
+      holdings: selected,
+      holdingCount: selected.length,
+      pricedCount: priced.length,
+      transactionCount: selected.reduce(
+        (total, holding) => total + holding.transactionCount,
+        0,
+      ),
+      investedCapital,
+      marketValue,
+      pricedBasis,
+      unrealizedGain,
+      unrealizedPercent: pricedBasis > 0
+        ? (unrealizedGain / pricedBasis) * 100
+        : null,
+    };
+  }
+
+  return Object.freeze({
+    EPSILON,
+    cleanText,
+    normalizeCurrency,
+    normalizeIsin,
+    normalizeTicker,
+    instrumentIdentifier,
+    holdingKey,
+    canonicalDatetime,
+    normalizeDecimal,
+    numberValue,
+    transactionFingerprint,
+    transactionTotal,
+    findExactDuplicates,
+    isLikelyNearDuplicate,
+    findNearDuplicates,
+    validateTransaction,
+    validatePositionSequence,
+    calculateHoldings,
+    holdingTimeline,
+    portfolioSummary,
+  });
+});

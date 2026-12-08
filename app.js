@@ -1,0 +1,1718 @@
+(function startKeystoneApp() {
+  "use strict";
+
+  const Logic = window.PortfolioLogic;
+  const STORAGE_VERSION = 1;
+  const BACKUP_FORMAT = "keystone-portfolio-backup";
+  const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+  const app = {
+    storage: new window.LocalPortfolioStorage(),
+    portfolio: {
+      version: STORAGE_VERSION,
+      transactions: [],
+      quotes: {},
+      preferences: { dashboardCurrency: "EUR" },
+      updatedAt: null,
+    },
+    currentView: "dashboard",
+    selectedCurrency: "EUR",
+    editingTransactionId: null,
+    pendingTransaction: null,
+    pendingDuplicateMatches: [],
+    pendingDeleteId: null,
+    activeHoldingKey: null,
+    importPlan: null,
+    highlightedTransactionId: null,
+    storageMessage: "",
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  function uid() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") {
+      return window.crypto.randomUUID();
+    }
+    return `tx-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, (character) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      "\"": "&quot;",
+      "'": "&#39;",
+    })[character]);
+  }
+
+  function formatMoney(value, currency, options = {}) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) {
+      return "—";
+    }
+    try {
+      return new Intl.NumberFormat(undefined, {
+        style: "currency",
+        currency,
+        minimumFractionDigits: options.minimumFractionDigits ?? 2,
+        maximumFractionDigits: options.maximumFractionDigits ?? 2,
+      }).format(amount);
+    } catch {
+      return `${currency} ${amount.toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: options.maximumFractionDigits ?? 2,
+      })}`;
+    }
+  }
+
+  function formatPrice(value, currency) {
+    return formatMoney(value, currency, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 6,
+    });
+  }
+
+  function formatNumber(value, maximumFractionDigits = 8) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) {
+      return "—";
+    }
+    return new Intl.NumberFormat(undefined, {
+      maximumFractionDigits,
+    }).format(number);
+  }
+
+  function formatCompactMoney(value, currency) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) {
+      return "—";
+    }
+    try {
+      return new Intl.NumberFormat(undefined, {
+        style: "currency",
+        currency,
+        notation: "compact",
+        maximumFractionDigits: 1,
+      }).format(amount);
+    } catch {
+      return `${currency} ${formatNumber(amount, 1)}`;
+    }
+  }
+
+  function formatDateTime(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "Unknown date";
+    }
+    return new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+    }).format(date);
+  }
+
+  function formatDate(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "—";
+    }
+    return new Intl.DateTimeFormat(undefined, {
+      day: "2-digit",
+      month: "short",
+      year: "numeric",
+    }).format(date);
+  }
+
+  function formatShortDate(value) {
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "—";
+    }
+    return new Intl.DateTimeFormat(undefined, {
+      day: "2-digit",
+      month: "short",
+    }).format(date);
+  }
+
+  function initials(value) {
+    const words = Logic.cleanText(value).split(/\s+/).filter(Boolean);
+    return words.slice(0, 2).map((word) => word[0].toUpperCase()).join("") || "?";
+  }
+
+  function capitalize(value) {
+    const text = Logic.cleanText(value);
+    return text ? `${text[0].toUpperCase()}${text.slice(1)}` : "";
+  }
+
+  function toDateTimeLocalValue(value) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    const pad = (number) => String(number).padStart(2, "0");
+    return [
+      date.getFullYear(),
+      "-",
+      pad(date.getMonth() + 1),
+      "-",
+      pad(date.getDate()),
+      "T",
+      pad(date.getHours()),
+      ":",
+      pad(date.getMinutes()),
+      ":",
+      pad(date.getSeconds()),
+    ].join("");
+  }
+
+  function allHoldings() {
+    return Logic.calculateHoldings(app.portfolio.transactions, app.portfolio.quotes);
+  }
+
+  function transactionById(id) {
+    return app.portfolio.transactions.find((transaction) => transaction.id === id);
+  }
+
+  function normalizeLoadedTransaction(raw, index) {
+    const candidate = {
+      id: Logic.cleanText(raw.id) || uid(),
+      company: Logic.cleanText(raw.company),
+      ticker: Logic.normalizeTicker(raw.ticker),
+      isin: Logic.normalizeIsin(raw.isin),
+      executedAt: raw.executedAt,
+      side: Logic.cleanText(raw.side).toLowerCase(),
+      status: Logic.cleanText(raw.status).toLowerCase(),
+      quantity: raw.quantity,
+      unitPrice: raw.unitPrice,
+      fees: raw.fees,
+      currency: Logic.normalizeCurrency(raw.currency),
+      source: raw.source === "example" ? "example" : "user",
+      createdAt: raw.createdAt || new Date().toISOString(),
+      updatedAt: raw.updatedAt || null,
+    };
+    const validation = Logic.validateTransaction(candidate);
+    if (!validation.valid) {
+      const firstError = Object.values(validation.errors)[0];
+      throw new Error(`Transaction ${index + 1} is invalid: ${firstError}`);
+    }
+    return { ...candidate, ...validation.normalized };
+  }
+
+  function normalizeLoadedPortfolio(raw) {
+    if (!raw || typeof raw !== "object") {
+      return {
+        version: STORAGE_VERSION,
+        transactions: [],
+        quotes: {},
+        preferences: { dashboardCurrency: "EUR" },
+        updatedAt: null,
+      };
+    }
+
+    const transactions = Array.isArray(raw.transactions)
+      ? raw.transactions.map(normalizeLoadedTransaction)
+      : [];
+    const quotes = {};
+
+    if (raw.quotes && typeof raw.quotes === "object" && !Array.isArray(raw.quotes)) {
+      for (const [key, rawQuote] of Object.entries(raw.quotes)) {
+        const price = Number(rawQuote && rawQuote.price);
+        if (Number.isFinite(price) && price > 0 && Logic.cleanText(key)) {
+          quotes[key] = {
+            ...rawQuote,
+            key,
+            price,
+            currency: Logic.normalizeCurrency(rawQuote.currency),
+            source: rawQuote.source === "example" ? "example" : "user",
+            updatedAt: rawQuote.updatedAt || new Date().toISOString(),
+          };
+        }
+      }
+    }
+
+    return {
+      version: STORAGE_VERSION,
+      transactions,
+      quotes,
+      preferences: {
+        dashboardCurrency: Logic.normalizeCurrency(
+          raw.preferences && raw.preferences.dashboardCurrency,
+        ) || "EUR",
+      },
+      updatedAt: raw.updatedAt || null,
+    };
+  }
+
+  async function initializeStorage() {
+    try {
+      const loaded = await app.storage.init();
+      app.portfolio = normalizeLoadedPortfolio(loaded);
+      app.selectedCurrency = app.portfolio.preferences.dashboardCurrency || "EUR";
+      app.storageMessage = app.storage.warning;
+      updateStorageUi("ready");
+    } catch (error) {
+      app.storageMessage = error.message;
+      updateStorageUi("error");
+    }
+  }
+
+  function updateStorageUi(status) {
+    const banner = $("storage-banner");
+    const bannerMessage = $("storage-banner-message");
+    const storageDot = $("storage-dot");
+    const modeLabel = $("storage-mode-label");
+    storageDot.classList.toggle("is-ready", status === "ready" && !app.storage.warning);
+    storageDot.classList.toggle("is-error", status === "error");
+    modeLabel.textContent = app.storage.mode === "IndexedDB"
+      ? "Saved with IndexedDB"
+      : app.storage.mode === "localStorage fallback"
+        ? "Local browser fallback"
+        : "Storage needs attention";
+
+    if (app.storageMessage) {
+      banner.hidden = false;
+      banner.classList.toggle("is-error", status === "error");
+      bannerMessage.textContent = app.storageMessage;
+    } else {
+      banner.hidden = true;
+    }
+  }
+
+  async function persistPortfolio(nextPortfolio, successMessage) {
+    const snapshot = {
+      ...nextPortfolio,
+      version: STORAGE_VERSION,
+      updatedAt: new Date().toISOString(),
+      preferences: {
+        ...(nextPortfolio.preferences || {}),
+        dashboardCurrency: app.selectedCurrency,
+      },
+    };
+
+    try {
+      await app.storage.save(snapshot);
+      app.portfolio = snapshot;
+      app.storageMessage = app.storage.warning;
+      updateStorageUi("ready");
+      renderAll();
+      if (successMessage) {
+        showToast(successMessage);
+      }
+      return true;
+    } catch (error) {
+      app.storageMessage = `${error.message} No visible change was committed.`;
+      updateStorageUi("error");
+      showToast("The change could not be saved. No portfolio data was changed.", true);
+      return false;
+    }
+  }
+
+  function showToast(message, isError = false) {
+    const toast = document.createElement("div");
+    toast.className = `toast${isError ? " is-error" : ""}`;
+    toast.innerHTML = `
+      <svg aria-hidden="true"><use href="#icon-${isError ? "warning" : "check"}"/></svg>
+      <span>${escapeHtml(message)}</span>
+    `;
+    $("toast-region").append(toast);
+    window.setTimeout(() => toast.remove(), isError ? 7000 : 4300);
+  }
+
+  function setView(view, focusHeading = false) {
+    app.currentView = view === "transactions" ? "transactions" : "dashboard";
+    $("dashboard-view").hidden = app.currentView !== "dashboard";
+    $("transactions-view").hidden = app.currentView !== "transactions";
+    $("dashboard-view").classList.toggle("is-active", app.currentView === "dashboard");
+    $("transactions-view").classList.toggle("is-active", app.currentView === "transactions");
+    document.querySelectorAll("[data-view-target]").forEach((button) => {
+      const isActive = button.dataset.viewTarget === app.currentView;
+      if (button.classList.contains("nav-item")) {
+        button.classList.toggle("is-active", isActive);
+        if (isActive) {
+          button.setAttribute("aria-current", "page");
+        } else {
+          button.removeAttribute("aria-current");
+        }
+      }
+    });
+    $("page-eyebrow").textContent = app.currentView === "dashboard" ? "Your portfolio" : "Local ledger";
+    $("page-title").textContent = app.currentView === "dashboard" ? "Overview" : "Transactions";
+    if (app.currentView === "transactions") {
+      renderTransactions();
+    }
+    if (focusHeading) {
+      const heading = $(app.currentView === "dashboard" ? "dashboard-heading" : "transactions-heading");
+      heading.setAttribute("tabindex", "-1");
+      heading.focus({ preventScroll: true });
+      heading.addEventListener("blur", () => heading.removeAttribute("tabindex"), { once: true });
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function availableCurrencies() {
+    const currencies = new Set(["EUR"]);
+    app.portfolio.transactions.forEach((transaction) => currencies.add(transaction.currency));
+    Object.values(app.portfolio.quotes).forEach((quote) => currencies.add(quote.currency));
+    return [...currencies].filter(Boolean).sort();
+  }
+
+  function ensureSelectedCurrency(holdings) {
+    const available = availableCurrencies();
+    const activeCurrencies = new Set(holdings.map((holding) => holding.currency));
+    if (activeCurrencies.has(app.selectedCurrency) || available.length === 0) {
+      return;
+    }
+    if (activeCurrencies.size > 0) {
+      app.selectedCurrency = [...activeCurrencies].sort()[0];
+    } else if (!available.includes(app.selectedCurrency)) {
+      app.selectedCurrency = available[0] || "EUR";
+    }
+  }
+
+  function renderCurrencyControls() {
+    const currencies = availableCurrencies();
+    const dashboardCurrency = $("dashboard-currency");
+    dashboardCurrency.innerHTML = currencies
+      .map((currency) => `<option value="${escapeHtml(currency)}">${escapeHtml(currency)}</option>`)
+      .join("");
+    dashboardCurrency.value = app.selectedCurrency;
+
+    const transactionCurrency = $("transaction-currency-filter");
+    const currentFilter = transactionCurrency.value || "all";
+    transactionCurrency.innerHTML = [
+      '<option value="all">All currencies</option>',
+      ...currencies.map(
+        (currency) => `<option value="${escapeHtml(currency)}">${escapeHtml(currency)}</option>`,
+      ),
+    ].join("");
+    if (currencies.includes(currentFilter) || currentFilter === "all") {
+      transactionCurrency.value = currentFilter;
+    }
+  }
+
+  function renderDashboard() {
+    const holdings = allHoldings();
+    ensureSelectedCurrency(holdings);
+    renderCurrencyControls();
+    const summary = Logic.portfolioSummary(holdings, app.selectedCurrency);
+    const currency = app.selectedCurrency;
+    const hasMarketValue = summary.pricedCount > 0;
+
+    $("metric-market-value").textContent = hasMarketValue
+      ? formatMoney(summary.marketValue, currency)
+      : "—";
+    $("metric-market-note").textContent = summary.holdingCount === 0
+      ? "Add a quote to value your holdings."
+      : hasMarketValue
+        ? `${summary.pricedCount} of ${summary.holdingCount} positions priced manually.`
+        : "No current quote has been added.";
+
+    $("metric-invested").textContent = formatMoney(summary.investedCapital, currency);
+    $("metric-invested-note").textContent = summary.holdingCount
+      ? "Includes remaining purchase fees."
+      : "Includes purchase fees.";
+
+    $("metric-return").textContent = hasMarketValue
+      ? `${summary.unrealizedGain >= 0 ? "+" : ""}${formatMoney(summary.unrealizedGain, currency)}`
+      : "—";
+    $("metric-return").classList.toggle("positive", hasMarketValue && summary.unrealizedGain >= 0);
+    $("metric-return").classList.toggle("negative", hasMarketValue && summary.unrealizedGain < 0);
+    $("metric-return-note").textContent = hasMarketValue
+      ? `${summary.unrealizedPercent >= 0 ? "+" : ""}${formatNumber(summary.unrealizedPercent, 2)}% on priced cost.`
+      : "Available after adding a quote.";
+
+    $("metric-holdings").textContent = formatNumber(summary.holdingCount, 0);
+    $("metric-holdings-note").textContent = `${formatNumber(summary.transactionCount, 0)} executed ${
+      summary.transactionCount === 1 ? "transaction" : "transactions"
+    }.`;
+
+    renderHoldings(summary.holdings, holdings);
+    renderAllocation(summary);
+    renderRecentTransactions();
+  }
+
+  function renderHoldings(holdings, allPositions) {
+    const emptyState = $("holdings-empty");
+    const list = $("holding-list");
+    $("holdings-meta").textContent = `${holdings.length} ${
+      holdings.length === 1 ? "instrument" : "instruments"
+    }`;
+
+    if (!holdings.length) {
+      emptyState.hidden = false;
+      list.hidden = true;
+      const hasOtherCurrency = allPositions.some(
+        (holding) => holding.currency !== app.selectedCurrency,
+      );
+      emptyState.querySelector("h4").textContent = hasOtherCurrency
+        ? `No open positions in ${app.selectedCurrency}.`
+        : "Build your portfolio, privately.";
+      emptyState.querySelector("p").textContent = hasOtherCurrency
+        ? "Choose another reporting currency to see open holdings."
+        : "Add your first executed purchase or preview the screenshot-based sample.";
+      return;
+    }
+
+    emptyState.hidden = true;
+    list.hidden = false;
+    const header = `
+      <div class="holding-row is-header" role="presentation">
+        <span>Instrument</span>
+        <span>Shares</span>
+        <span>Avg. / break-even</span>
+        <span>Capital / value</span>
+        <span>Current quote</span>
+        <span>Return</span>
+        <span class="sr-only">Action</span>
+      </div>
+    `;
+    const rows = holdings.map((holding) => {
+      const returnClass = holding.unrealizedGain == null
+        ? ""
+        : holding.unrealizedGain >= 0 ? "positive" : "negative";
+      const returnValue = holding.unrealizedGain == null
+        ? "—"
+        : `${holding.unrealizedGain >= 0 ? "+" : ""}${formatMoney(
+          holding.unrealizedGain,
+          holding.currency,
+        )}`;
+      const quoteSubtext = holding.quote
+        ? `Updated ${formatDate(holding.quote.updatedAt)}`
+        : "Set quote";
+      return `
+        <article class="holding-row" role="listitem" data-holding-key="${escapeHtml(holding.key)}">
+          <div class="holding-identity">
+            <span class="instrument-avatar" aria-hidden="true">${escapeHtml(
+              initials(holding.company),
+            )}</span>
+            <span>
+              <strong title="${escapeHtml(holding.company)}">${escapeHtml(holding.company)}</strong>
+              <small>${escapeHtml(holding.ticker || holding.isin)} · ${escapeHtml(holding.currency)}</small>
+            </span>
+          </div>
+          <div class="holding-cell" data-label="Shares">
+            <strong>${formatNumber(holding.shares)}</strong>
+            <small>owned</small>
+          </div>
+          <div class="holding-cell" data-label="Avg. / break-even">
+            <strong>${formatPrice(holding.averageBuyPrice, holding.currency)}</strong>
+            <small>All-in ${formatPrice(holding.breakEven, holding.currency)}</small>
+          </div>
+          <div class="holding-cell" data-label="Capital / value">
+            <strong>${formatMoney(holding.investedCapital, holding.currency)}</strong>
+            <small>Value ${holding.currentValue == null
+              ? "—"
+              : formatMoney(holding.currentValue, holding.currency)}</small>
+          </div>
+          <div class="holding-cell" data-label="Current quote">
+            <strong>${holding.currentQuote == null
+              ? "—"
+              : formatPrice(holding.currentQuote, holding.currency)}</strong>
+            <small>${escapeHtml(quoteSubtext)}</small>
+          </div>
+          <div class="holding-cell holding-return ${returnClass}" data-label="Return">
+            <strong class="${returnClass}">${returnValue}</strong>
+            <small>${holding.unrealizedPercent == null
+              ? "Add quote"
+              : `${holding.unrealizedPercent >= 0 ? "+" : ""}${formatNumber(
+                holding.unrealizedPercent,
+                2,
+              )}%`}</small>
+          </div>
+          <div class="holding-action">
+            <button
+              class="icon-button"
+              type="button"
+              data-open-holding="${escapeHtml(holding.key)}"
+              aria-label="Open ${escapeHtml(holding.company)} performance"
+            >
+              <svg aria-hidden="true"><use href="#icon-arrow"/></svg>
+            </button>
+          </div>
+        </article>
+      `;
+    }).join("");
+    list.innerHTML = header + rows;
+  }
+
+  function renderAllocation(summary) {
+    const container = $("allocation-content");
+    const priced = summary.holdings
+      .filter((holding) => holding.currentValue != null && holding.currentValue > 0)
+      .sort((a, b) => b.currentValue - a.currentValue);
+    if (!priced.length) {
+      container.innerHTML = `
+        <div class="allocation-empty">
+          Add manual quotes to see the value mix for ${escapeHtml(app.selectedCurrency)} positions.
+        </div>
+      `;
+      return;
+    }
+
+    const total = priced.reduce((sum, holding) => sum + holding.currentValue, 0);
+    container.innerHTML = `
+      <strong class="allocation-total">
+        ${formatMoney(total, app.selectedCurrency)}
+        <small>${priced.length} priced ${priced.length === 1 ? "position" : "positions"}</small>
+      </strong>
+      <div class="allocation-bars">
+        ${priced.map((holding) => {
+          const percent = total > 0 ? (holding.currentValue / total) * 100 : 0;
+          return `
+            <div class="allocation-row">
+              <div class="allocation-label">
+                <span>${escapeHtml(holding.ticker || holding.company)}</span>
+                <span>${formatNumber(percent, 1)}%</span>
+              </div>
+              <div class="allocation-track" aria-hidden="true">
+                <div class="allocation-fill" style="width:${Math.max(percent, 1).toFixed(2)}%"></div>
+              </div>
+            </div>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function sortedTransactions() {
+    return [...app.portfolio.transactions].sort(
+      (a, b) => new Date(b.executedAt) - new Date(a.executedAt),
+    );
+  }
+
+  function renderRecentTransactions() {
+    const records = sortedTransactions().slice(0, 4);
+    const container = $("recent-transactions");
+    if (!records.length) {
+      container.innerHTML = `
+        <div class="recent-empty">
+          Your latest entries will appear here after the first save.
+        </div>
+      `;
+      return;
+    }
+    container.innerHTML = `
+      <div class="recent-list">
+        ${records.map((transaction) => {
+          const total = Logic.transactionTotal(transaction);
+          return `
+            <article class="recent-row">
+              <div class="recent-identity">
+                <span class="transaction-avatar" aria-hidden="true">${escapeHtml(
+                  initials(transaction.company),
+                )}</span>
+                <span class="transaction-title">
+                  <span>
+                    <strong>${escapeHtml(transaction.company)}</strong>
+                    <small>${escapeHtml(transaction.ticker || transaction.isin)}</small>
+                  </span>
+                </span>
+              </div>
+              <span class="recent-cell">
+                <strong>${formatDateTime(transaction.executedAt)}</strong>
+                ${capitalize(transaction.side)}
+              </span>
+              <span class="recent-cell">
+                <strong>${formatNumber(transaction.quantity)} × ${formatPrice(
+                  transaction.unitPrice,
+                  transaction.currency,
+                )}</strong>
+                Fees ${formatMoney(transaction.fees, transaction.currency)}
+              </span>
+              <span class="recent-cell">
+                <strong>${formatMoney(total.cash, transaction.currency)}</strong>
+                ${transaction.side === "sell" ? "Net proceeds" : "Cash total"}
+              </span>
+            </article>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function transactionMatchesFilters(transaction) {
+    const query = Logic.cleanText($("transaction-search").value).toLocaleLowerCase();
+    const side = $("transaction-side-filter").value;
+    const status = $("transaction-status-filter").value;
+    const currency = $("transaction-currency-filter").value;
+    const haystack = [
+      transaction.company,
+      transaction.ticker,
+      transaction.isin,
+    ].join(" ").toLocaleLowerCase();
+    return (!query || haystack.includes(query)) &&
+      (side === "all" || transaction.side === side) &&
+      (status === "all" || transaction.status === status) &&
+      (currency === "all" || transaction.currency === currency);
+  }
+
+  function renderTransactions() {
+    const records = sortedTransactions();
+    const filtered = records.filter(transactionMatchesFilters);
+    $("transaction-results-summary").textContent = `Showing ${filtered.length} of ${records.length} ${
+      records.length === 1 ? "transaction" : "transactions"
+    }.`;
+    const container = $("transaction-list");
+
+    if (!filtered.length) {
+      container.innerHTML = `
+        <div class="transaction-empty">
+          <div>
+            <strong>${records.length ? "No matching transactions" : "No transactions yet"}</strong>
+            <p class="section-copy">${records.length
+              ? "Adjust the filters or clear the search."
+              : "Add an entry or load the removable example set."}</p>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    container.innerHTML = `
+      <div class="transaction-list">
+        ${filtered.map((transaction) => {
+          const total = Logic.transactionTotal(transaction);
+          const isHighlighted = transaction.id === app.highlightedTransactionId;
+          const sourceBadge = transaction.source === "example"
+            ? '<span class="source-badge">Example</span>'
+            : "";
+          return `
+            <article
+              class="transaction-row${isHighlighted ? " is-highlighted" : ""}"
+              data-transaction-id="${escapeHtml(transaction.id)}"
+            >
+              <div class="transaction-title">
+                <span class="transaction-avatar" aria-hidden="true">${escapeHtml(
+                  initials(transaction.company),
+                )}</span>
+                <span>
+                  <strong title="${escapeHtml(transaction.company)}">${escapeHtml(
+                    transaction.company,
+                  )}</strong>
+                  <small>${escapeHtml(
+                    [transaction.ticker, transaction.isin].filter(Boolean).join(" · "),
+                  )}</small>
+                  <span class="transaction-meta">
+                    <span class="side-badge side-${escapeHtml(transaction.side)}">${capitalize(
+                      transaction.side,
+                    )}</span>
+                    <span class="status-badge status-${escapeHtml(transaction.status)}">${capitalize(
+                      transaction.status,
+                    )}</span>
+                    ${sourceBadge}
+                  </span>
+                </span>
+              </div>
+              <div class="transaction-date">${escapeHtml(formatDateTime(transaction.executedAt))}</div>
+              <div class="transaction-amount">
+                <strong>${formatNumber(transaction.quantity)} × ${formatPrice(
+                  transaction.unitPrice,
+                  transaction.currency,
+                )}</strong>
+                <small>Fees ${formatMoney(transaction.fees, transaction.currency)}</small>
+              </div>
+              <div class="transaction-amount">
+                <strong>${formatMoney(total.cash, transaction.currency)}</strong>
+                <small>${transaction.side === "sell" ? "Net proceeds" : "Transaction total"}</small>
+              </div>
+              <div class="transaction-actions">
+                <button
+                  class="icon-button"
+                  type="button"
+                  data-edit-transaction="${escapeHtml(transaction.id)}"
+                  aria-label="Edit ${escapeHtml(transaction.company)} transaction"
+                >
+                  <svg aria-hidden="true"><use href="#icon-edit"/></svg>
+                </button>
+                <button
+                  class="icon-button delete-action"
+                  type="button"
+                  data-delete-transaction="${escapeHtml(transaction.id)}"
+                  aria-label="Delete ${escapeHtml(transaction.company)} transaction"
+                >
+                  <svg aria-hidden="true"><use href="#icon-trash"/></svg>
+                </button>
+              </div>
+            </article>
+          `;
+        }).join("")}
+      </div>
+    `;
+  }
+
+  function renderAll() {
+    const previousCurrency = app.selectedCurrency;
+    renderDashboard();
+    if (app.selectedCurrency !== previousCurrency) {
+      app.portfolio.preferences.dashboardCurrency = app.selectedCurrency;
+    }
+    renderTransactions();
+    $("nav-transaction-count").textContent = String(app.portfolio.transactions.length);
+    const hasExamples = app.portfolio.transactions.some(
+      (transaction) => transaction.source === "example",
+    ) || Object.values(app.portfolio.quotes).some((quote) => quote.source === "example");
+    $("remove-example-button").hidden = !hasExamples;
+  }
+
+  function clearTransactionErrors() {
+    $("transaction-error-summary").hidden = true;
+    $("transaction-error-summary").textContent = "";
+    document.querySelectorAll("[data-error-for]").forEach((element) => {
+      element.textContent = "";
+    });
+    $("transaction-form").querySelectorAll("[aria-invalid]").forEach((element) => {
+      element.removeAttribute("aria-invalid");
+      element.removeAttribute("aria-describedby");
+    });
+  }
+
+  function showTransactionErrors(errors) {
+    clearTransactionErrors();
+    const summary = $("transaction-error-summary");
+    summary.textContent = `Please fix ${Object.keys(errors).length} ${
+      Object.keys(errors).length === 1 ? "field" : "fields"
+    } before saving.`;
+    summary.hidden = false;
+    for (const [fieldName, message] of Object.entries(errors)) {
+      document.querySelectorAll(`[data-error-for="${fieldName}"]`).forEach((element) => {
+        element.textContent = message;
+      });
+      const input = $("transaction-form").elements.namedItem(fieldName);
+      if (input) {
+        const controls = input instanceof RadioNodeList ? [...input] : [input];
+        controls.forEach((control) => {
+          control.setAttribute("aria-invalid", "true");
+          const errorElement = document.querySelector(`[data-error-for="${fieldName}"]`);
+          if (errorElement) {
+            if (!errorElement.id) {
+              errorElement.id = `transaction-error-${fieldName}`;
+            }
+            control.setAttribute("aria-describedby", errorElement.id);
+          }
+        });
+      }
+    }
+    if (errors.identifier) {
+      ["transaction-ticker", "transaction-isin"].forEach((id) => {
+        $(id).setAttribute("aria-invalid", "true");
+      });
+    }
+    summary.scrollIntoView({ block: "nearest" });
+  }
+
+  function openTransactionDialog(transactionId = null) {
+    app.editingTransactionId = transactionId;
+    app.pendingTransaction = null;
+    clearTransactionErrors();
+    const existing = transactionId ? transactionById(transactionId) : null;
+    const form = $("transaction-form");
+    form.reset();
+    $("transaction-dialog-eyebrow").textContent = existing ? "Edit entry" : "New entry";
+    $("transaction-dialog-title").textContent = existing
+      ? "Edit transaction"
+      : "Add transaction";
+    $("save-transaction-button").textContent = existing
+      ? "Save changes"
+      : "Save transaction";
+
+    form.elements.company.value = existing ? existing.company : "";
+    form.elements.ticker.value = existing ? existing.ticker : "";
+    form.elements.isin.value = existing ? existing.isin : "";
+    form.elements.executedAt.value = toDateTimeLocalValue(
+      existing ? existing.executedAt : new Date(),
+    );
+    form.elements.side.value = existing ? existing.side : "buy";
+    form.elements.status.value = existing ? existing.status : "executed";
+    form.elements.quantity.value = existing ? existing.quantity : "";
+    form.elements.unitPrice.value = existing ? existing.unitPrice : "";
+    const transactionCurrency = existing ? existing.currency : app.selectedCurrency || "EUR";
+    const currencySelect = form.elements.currency;
+    if (![...currencySelect.options].some((option) => option.value === transactionCurrency)) {
+      currencySelect.add(new Option(transactionCurrency, transactionCurrency));
+    }
+    currencySelect.value = transactionCurrency;
+    form.elements.fees.value = existing ? existing.fees : "0";
+    updateComputedTotal();
+    if (!$("transaction-dialog").open) {
+      $("transaction-dialog").showModal();
+    }
+    window.setTimeout(() => form.elements.company.focus(), 0);
+  }
+
+  function readTransactionForm() {
+    const form = $("transaction-form");
+    const existing = app.editingTransactionId
+      ? transactionById(app.editingTransactionId)
+      : null;
+    return {
+      id: existing ? existing.id : uid(),
+      company: form.elements.company.value,
+      ticker: form.elements.ticker.value,
+      isin: form.elements.isin.value,
+      executedAt: form.elements.executedAt.value,
+      side: form.elements.side.value,
+      status: form.elements.status.value,
+      quantity: form.elements.quantity.value,
+      unitPrice: form.elements.unitPrice.value,
+      fees: form.elements.fees.value,
+      currency: form.elements.currency.value,
+      source: "user",
+      createdAt: existing ? existing.createdAt : new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  function updateComputedTotal() {
+    const form = $("transaction-form");
+    const quantity = Number(form.elements.quantity.value);
+    const price = Number(form.elements.unitPrice.value);
+    const fees = Number(form.elements.fees.value);
+    const side = form.elements.side.value;
+    const currency = form.elements.currency.value || "EUR";
+    if ([quantity, price, fees].every(Number.isFinite) && quantity >= 0 && price >= 0 && fees >= 0) {
+      const cash = side === "sell" ? quantity * price - fees : quantity * price + fees;
+      $("computed-transaction-total").textContent = formatMoney(cash, currency);
+      $("total-calculation").textContent = `${formatNumber(quantity)} × ${formatPrice(
+        price,
+        currency,
+      )} ${side === "sell" ? "− fees" : "+ fees"}`;
+    } else {
+      $("computed-transaction-total").textContent = formatMoney(0, currency);
+      $("total-calculation").textContent = "Enter quantity, unit price, and fees.";
+    }
+  }
+
+  async function saveTransactionCandidate(candidate) {
+    const transactions = app.editingTransactionId
+      ? app.portfolio.transactions.map((record) => (
+        record.id === app.editingTransactionId ? candidate : record
+      ))
+      : [...app.portfolio.transactions, candidate];
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      transactions,
+    }, app.editingTransactionId ? "Transaction updated." : "Transaction saved.");
+    if (success) {
+      $("duplicate-dialog").close();
+      $("transaction-dialog").close();
+      app.pendingTransaction = null;
+      app.pendingDuplicateMatches = [];
+      app.editingTransactionId = null;
+    }
+    return success;
+  }
+
+  async function handleTransactionSubmit(event) {
+    event.preventDefault();
+    const rawCandidate = readTransactionForm();
+    const validation = Logic.validateTransaction(rawCandidate);
+    if (!validation.valid) {
+      showTransactionErrors(validation.errors);
+      return;
+    }
+
+    const candidate = { ...rawCandidate, ...validation.normalized };
+    const nextTransactions = app.editingTransactionId
+      ? app.portfolio.transactions.map((record) => (
+        record.id === app.editingTransactionId ? candidate : record
+      ))
+      : [...app.portfolio.transactions, candidate];
+    const sequence = Logic.validatePositionSequence(nextTransactions);
+    if (!sequence.valid) {
+      showTransactionErrors({ quantity: sequence.message });
+      return;
+    }
+
+    clearTransactionErrors();
+    const exact = Logic.findExactDuplicates(
+      candidate,
+      app.portfolio.transactions,
+      app.editingTransactionId,
+    );
+    if (exact.length) {
+      openDuplicateDialog(candidate, exact, false);
+      return;
+    }
+
+    const near = Logic.findNearDuplicates(
+      candidate,
+      app.portfolio.transactions,
+      app.editingTransactionId,
+    );
+    if (near.length) {
+      openDuplicateDialog(candidate, near, true);
+      return;
+    }
+
+    await saveTransactionCandidate(candidate);
+  }
+
+  function openDuplicateDialog(candidate, matches, isNear) {
+    app.pendingTransaction = candidate;
+    app.pendingDuplicateMatches = matches;
+    $("duplicate-dialog-eyebrow").textContent = isNear
+      ? "Likely near-duplicate"
+      : "Exact duplicate blocked";
+    $("duplicate-dialog-title").textContent = isNear
+      ? "This looks similar to an existing entry"
+      : "This transaction already exists";
+    $("duplicate-dialog-message").textContent = isNear
+      ? "The instrument, side, currency, date, and trade amounts are close. Review the matching record before deciding."
+      : "The normalized instrument, execution time, side, quantity, price, fees, and currency exactly match this record.";
+    $("duplicate-records").innerHTML = matches.map((record) => {
+      const total = Logic.transactionTotal(record);
+      return `
+        <article class="duplicate-record">
+          <div>
+            <strong>${escapeHtml(record.company)}</strong>
+            <p>${escapeHtml(
+              [record.ticker, record.isin].filter(Boolean).join(" · "),
+            )}</p>
+            <small>${escapeHtml(formatDateTime(record.executedAt))} · ${formatNumber(
+              record.quantity,
+            )} × ${formatPrice(record.unitPrice, record.currency)} · ${capitalize(record.side)}</small>
+          </div>
+          <strong class="record-total">${formatMoney(total.cash, record.currency)}</strong>
+          <small>Fees ${formatMoney(record.fees, record.currency)} · ${capitalize(record.status)}</small>
+        </article>
+      `;
+    }).join("");
+    $("duplicate-dialog-footnote").textContent = isNear
+      ? "Save anyway only if this is a genuinely separate trade. The override is one-time for this entry."
+      : "Exact duplicates cannot be saved. Company spelling and status are not part of the fingerprint.";
+    $("override-duplicate-button").hidden = !isNear;
+    if (!$("duplicate-dialog").open) {
+      $("duplicate-dialog").showModal();
+    }
+  }
+
+  async function overrideNearDuplicate() {
+    if (!app.pendingTransaction) {
+      return;
+    }
+    $("override-duplicate-button").disabled = true;
+    await saveTransactionCandidate(app.pendingTransaction);
+    $("override-duplicate-button").disabled = false;
+  }
+
+  function reviewMatchingTransaction() {
+    const match = app.pendingDuplicateMatches[0];
+    $("duplicate-dialog").close();
+    $("transaction-dialog").close();
+    if (!match) {
+      return;
+    }
+    app.highlightedTransactionId = match.id;
+    $("transaction-search").value = match.ticker || match.isin || match.company;
+    $("transaction-side-filter").value = "all";
+    $("transaction-status-filter").value = "all";
+    $("transaction-currency-filter").value = "all";
+    setView("transactions");
+    window.setTimeout(() => {
+      const row = document.querySelector(`[data-transaction-id="${CSS.escape(match.id)}"]`);
+      if (row) {
+        row.scrollIntoView({ behavior: "smooth", block: "center" });
+        row.setAttribute("tabindex", "-1");
+        row.focus({ preventScroll: true });
+      }
+    }, 80);
+    window.setTimeout(() => {
+      app.highlightedTransactionId = null;
+      renderTransactions();
+    }, 5000);
+  }
+
+  function openHoldingDialog(key) {
+    const holding = allHoldings().find((item) => item.key === key);
+    if (!holding) {
+      showToast("That holding is no longer open.", true);
+      return;
+    }
+    app.activeHoldingKey = key;
+    renderHoldingDialog(holding);
+    if (!$("holding-dialog").open) {
+      $("holding-dialog").showModal();
+    }
+  }
+
+  function renderHoldingDialog(holding) {
+    $("holding-dialog-title").textContent = holding.company;
+    $("holding-dialog-eyebrow").textContent = holding.ticker || "Holding detail";
+    $("holding-dialog-subtitle").textContent = [
+      holding.isin,
+      holding.ticker,
+      holding.currency,
+      `${holding.transactionCount} transaction${holding.transactionCount === 1 ? "" : "s"}`,
+    ].filter(Boolean).join(" · ");
+    $("quote-currency-label").textContent = holding.currency;
+    $("holding-quote").value = holding.currentQuote == null ? "" : String(holding.currentQuote);
+    $("quote-error").textContent = "";
+    $("holding-quote").removeAttribute("aria-invalid");
+
+    const unrealizedValue = holding.unrealizedGain == null
+      ? "—"
+      : `${holding.unrealizedGain >= 0 ? "+" : ""}${formatMoney(
+        holding.unrealizedGain,
+        holding.currency,
+      )}`;
+    const unrealizedClass = holding.unrealizedGain == null
+      ? ""
+      : holding.unrealizedGain >= 0 ? "positive" : "negative";
+    const stats = [
+      ["Shares owned", formatNumber(holding.shares), "Current open quantity"],
+      ["Weighted avg. buy", formatPrice(holding.averageBuyPrice, holding.currency), "Excludes fees"],
+      ["All-in break-even", formatPrice(holding.breakEven, holding.currency), "Includes buy fees"],
+      ["Invested capital", formatMoney(holding.investedCapital, holding.currency), "Remaining cost basis"],
+      ["Current quote", holding.currentQuote == null
+        ? "—"
+        : formatPrice(holding.currentQuote, holding.currency), "Manually maintained"],
+      ["Current value", holding.currentValue == null
+        ? "—"
+        : formatMoney(holding.currentValue, holding.currency), "Shares × quote"],
+      ["Unrealized P/L", unrealizedValue, holding.unrealizedPercent == null
+        ? "Add a quote"
+        : `${holding.unrealizedPercent >= 0 ? "+" : ""}${formatNumber(
+          holding.unrealizedPercent,
+          2,
+        )}%`],
+      ["Activity", formatNumber(holding.transactionCount, 0), "Executed records"],
+    ];
+    $("holding-detail-stats").innerHTML = stats.map(([label, value, note], index) => `
+      <div class="detail-stat">
+        <span>${escapeHtml(label)}</span>
+        <strong${index === 6 && unrealizedClass ? ` class="${unrealizedClass}"` : ""}>${escapeHtml(
+          value,
+        )}</strong>
+        <small>${escapeHtml(note)}</small>
+      </div>
+    `).join("");
+    renderHoldingChart(holding);
+  }
+
+  function chartPointPath(points, key, xFor, yFor) {
+    return points.map((point, index) => (
+      `${index === 0 ? "M" : "L"}${xFor(index).toFixed(2)},${yFor(point[key]).toFixed(2)}`
+    )).join(" ");
+  }
+
+  function renderHoldingChart(holding) {
+    const points = Logic.holdingTimeline(holding, holding.currentQuote);
+    const container = $("holding-chart");
+    if (!points.length) {
+      container.innerHTML = '<div class="chart-no-quote">No executed transactions to chart.</div>';
+      return;
+    }
+
+    const width = 760;
+    const height = 280;
+    const padding = { top: 18, right: 18, bottom: 42, left: 66 };
+    const plotWidth = width - padding.left - padding.right;
+    const plotHeight = height - padding.top - padding.bottom;
+    const allValues = points.flatMap((point) => (
+      point.marketValue == null
+        ? [point.investedCapital]
+        : [point.investedCapital, point.marketValue]
+    )).filter(Number.isFinite);
+    const maxValue = Math.max(...allValues, 1);
+    const yMax = maxValue * 1.12;
+    const xFor = (index) => points.length === 1
+      ? padding.left + plotWidth / 2
+      : padding.left + (index / (points.length - 1)) * plotWidth;
+    const yFor = (value) => padding.top + plotHeight - (Number(value) / yMax) * plotHeight;
+    const investedPath = chartPointPath(points, "investedCapital", xFor, yFor);
+    const marketPath = holding.currentQuote == null
+      ? ""
+      : chartPointPath(points, "marketValue", xFor, yFor);
+    const marketArea = holding.currentQuote == null
+      ? ""
+      : `${marketPath} L${xFor(points.length - 1)},${padding.top + plotHeight} L${xFor(0)},${
+        padding.top + plotHeight
+      } Z`;
+
+    const grid = Array.from({ length: 5 }, (_, index) => {
+      const value = (yMax / 4) * index;
+      const y = yFor(value);
+      return `
+        <line class="chart-grid" x1="${padding.left}" y1="${y}" x2="${
+          width - padding.right
+        }" y2="${y}"/>
+        <text class="chart-axis-label" x="${padding.left - 10}" y="${y + 4}" text-anchor="end">${escapeHtml(
+          formatCompactMoney(value, holding.currency),
+        )}</text>
+      `;
+    }).join("");
+
+    const labelIndexes = [...new Set([
+      0,
+      Math.floor((points.length - 1) / 2),
+      points.length - 1,
+    ])].filter((index) => index >= 0);
+    const labels = labelIndexes.map((index) => `
+      <text
+        class="chart-axis-label"
+        x="${xFor(index)}"
+        y="${height - 14}"
+        text-anchor="${index === 0 ? "start" : index === points.length - 1 ? "end" : "middle"}"
+      >${escapeHtml(formatShortDate(points[index].at))}</text>
+    `).join("");
+
+    const investedPoints = points.map((point, index) => `
+      <circle
+        class="chart-point-invested"
+        cx="${xFor(index)}"
+        cy="${yFor(point.investedCapital)}"
+        r="4"
+      ><title>${escapeHtml(`${formatDateTime(point.at)}: invested ${formatMoney(
+        point.investedCapital,
+        holding.currency,
+      )}`)}</title></circle>
+    `).join("");
+
+    const marketPoints = holding.currentQuote == null ? "" : points.map((point, index) => `
+      <circle
+        class="chart-point-market"
+        cx="${xFor(index)}"
+        cy="${yFor(point.marketValue)}"
+        r="4"
+      ><title>${escapeHtml(`${formatDateTime(point.at)}: latest quote value ${formatMoney(
+        point.marketValue,
+        holding.currency,
+      )}`)}</title></circle>
+    `).join("");
+
+    container.innerHTML = `
+      ${holding.currentQuote == null
+        ? '<p class="import-note">Invested capital is shown below. Add a current quote to compare market value.</p>'
+        : ""}
+      <svg
+        viewBox="0 0 ${width} ${height}"
+        role="img"
+        aria-label="Invested capital and market value over the transaction timeline"
+      >
+        <defs>
+          <linearGradient id="market-area" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="#d9ef73" stop-opacity="0.28"/>
+            <stop offset="1" stop-color="#d9ef73" stop-opacity="0.02"/>
+          </linearGradient>
+        </defs>
+        ${grid}
+        ${marketArea ? `<path class="chart-area-market" d="${marketArea}"/>` : ""}
+        <path class="chart-line-invested" d="${investedPath}"/>
+        ${marketPath ? `<path class="chart-line-market" d="${marketPath}"/>` : ""}
+        ${investedPoints}
+        ${marketPoints}
+        ${labels}
+      </svg>
+    `;
+  }
+
+  async function saveQuote(event) {
+    event.preventDefault();
+    const value = Number($("holding-quote").value);
+    if (!Number.isFinite(value) || value <= 0) {
+      $("quote-error").textContent = "Enter a quote greater than zero.";
+      $("holding-quote").setAttribute("aria-invalid", "true");
+      $("holding-quote").focus();
+      return;
+    }
+    const holding = allHoldings().find((item) => item.key === app.activeHoldingKey);
+    if (!holding) {
+      showToast("The holding changed before the quote could be saved.", true);
+      return;
+    }
+    const quote = {
+      key: holding.key,
+      instrumentId: holding.instrumentId,
+      company: holding.company,
+      ticker: holding.ticker,
+      isin: holding.isin,
+      currency: holding.currency,
+      price: value,
+      source: "user",
+      updatedAt: new Date().toISOString(),
+    };
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      quotes: { ...app.portfolio.quotes, [holding.key]: quote },
+    }, "Current quote saved locally.");
+    if (success) {
+      const updated = allHoldings().find((item) => item.key === app.activeHoldingKey);
+      if (updated) {
+        renderHoldingDialog(updated);
+      }
+    }
+  }
+
+  function requestDeleteTransaction(id) {
+    const transaction = transactionById(id);
+    if (!transaction) {
+      return;
+    }
+    app.pendingDeleteId = id;
+    const total = Logic.transactionTotal(transaction);
+    $("delete-record-summary").innerHTML = `
+      <article class="duplicate-record">
+        <div>
+          <strong>${escapeHtml(transaction.company)}</strong>
+          <p>${escapeHtml(formatDateTime(transaction.executedAt))}</p>
+          <small>${formatNumber(transaction.quantity)} × ${formatPrice(
+            transaction.unitPrice,
+            transaction.currency,
+          )} · Fees ${formatMoney(transaction.fees, transaction.currency)}</small>
+        </div>
+        <strong class="record-total">${formatMoney(total.cash, transaction.currency)}</strong>
+      </article>
+    `;
+    $("delete-dialog").showModal();
+  }
+
+  async function confirmDeleteTransaction() {
+    if (!app.pendingDeleteId) {
+      return;
+    }
+    const transactions = app.portfolio.transactions.filter(
+      (transaction) => transaction.id !== app.pendingDeleteId,
+    );
+    const sequence = Logic.validatePositionSequence(transactions);
+    if (!sequence.valid) {
+      showToast(`This record cannot be deleted because a later sale would exceed available shares. ${sequence.message}`, true);
+      return;
+    }
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      transactions,
+    }, "Transaction deleted.");
+    if (success) {
+      $("delete-dialog").close();
+      app.pendingDeleteId = null;
+    }
+  }
+
+  function exampleTransactions() {
+    const now = new Date().toISOString();
+    const base = {
+      company: "Akamai Technologies Ord Shs",
+      ticker: "AKAM",
+      isin: "US00971T1016",
+      side: "buy",
+      status: "executed",
+      currency: "EUR",
+      source: "example",
+      updatedAt: now,
+      createdAt: now,
+    };
+    return [
+      {
+        ...base,
+        id: uid(),
+        executedAt: "2026-11-20T15:33:37.000+01:00",
+        quantity: 1,
+        unitPrice: 83.07,
+        fees: 5.29,
+      },
+      {
+        ...base,
+        id: uid(),
+        executedAt: "2026-11-20T15:50:08.000+01:00",
+        quantity: 1,
+        unitPrice: 83.67,
+        fees: 5.29,
+      },
+      {
+        ...base,
+        id: uid(),
+        executedAt: "2026-11-23T17:37:10.000+01:00",
+        quantity: 59,
+        unitPrice: 81.79881356,
+        fees: 21.89,
+      },
+    ];
+  }
+
+  async function loadExamples() {
+    const examples = exampleTransactions();
+    const preExisting = app.portfolio.transactions;
+    const transactions = [...app.portfolio.transactions];
+    const added = [];
+    let exactSkips = 0;
+    let nearSkips = 0;
+
+    for (const example of examples) {
+      if (Logic.findExactDuplicates(example, preExisting).length) {
+        exactSkips += 1;
+        continue;
+      }
+      if (Logic.findNearDuplicates(example, preExisting).length) {
+        nearSkips += 1;
+        continue;
+      }
+      transactions.push(example);
+      added.push(example);
+    }
+
+    if (!added.length) {
+      showToast("Example data is already present or overlaps existing entries.", true);
+      return;
+    }
+
+    const holdingKey = Logic.holdingKey(added[0]);
+    const quotes = { ...app.portfolio.quotes };
+    if (!quotes[holdingKey]) {
+      quotes[holdingKey] = {
+        key: holdingKey,
+        instrumentId: Logic.instrumentIdentifier(added[0]),
+        company: added[0].company,
+        ticker: added[0].ticker,
+        isin: added[0].isin,
+        currency: "EUR",
+        price: 84.1,
+        source: "example",
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    app.selectedCurrency = "EUR";
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      transactions,
+      quotes,
+    }, `Loaded ${added.length} removable example ${added.length === 1 ? "transaction" : "transactions"}.`);
+    if (success && (exactSkips || nearSkips)) {
+      showToast(`${exactSkips} exact and ${nearSkips} near matches were skipped.`, true);
+    }
+  }
+
+  async function removeExamples() {
+    const transactions = app.portfolio.transactions.filter(
+      (transaction) => transaction.source !== "example",
+    );
+    const quotes = Object.fromEntries(
+      Object.entries(app.portfolio.quotes).filter(([, quote]) => quote.source !== "example"),
+    );
+    const sequence = Logic.validatePositionSequence(transactions);
+    if (!sequence.valid) {
+      showToast(`Example data cannot be removed because ${sequence.message.toLowerCase()}`, true);
+      return;
+    }
+    await persistPortfolio({
+      ...app.portfolio,
+      transactions,
+      quotes,
+    }, "Example transactions and quote removed.");
+  }
+
+  function exportBackup() {
+    const payload = {
+      format: BACKUP_FORMAT,
+      version: STORAGE_VERSION,
+      exportedAt: new Date().toISOString(),
+      data: {
+        transactions: app.portfolio.transactions,
+        quotes: Object.values(app.portfolio.quotes),
+      },
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `keystone-portfolio-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    showToast("JSON backup exported. Keep it somewhere private.");
+  }
+
+  function normalizeImportQuote(raw, index) {
+    const price = Number(raw.price);
+    const currency = Logic.normalizeCurrency(raw.currency);
+    const updatedAt = Logic.canonicalDatetime(raw.updatedAt);
+    const identifier = {
+      isin: Logic.normalizeIsin(raw.isin),
+      ticker: Logic.normalizeTicker(raw.ticker),
+    };
+    const instrumentId = Logic.instrumentIdentifier(identifier);
+    const key = raw.key && raw.key.includes("::")
+      ? raw.key
+      : `${instrumentId}::${currency}`;
+    if (!instrumentId || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(price) || price <= 0) {
+      throw new Error(`Quote ${index + 1} is invalid. Include an instrument, price, and currency.`);
+    }
+    return {
+      key,
+      instrumentId,
+      company: Logic.cleanText(raw.company),
+      ticker: identifier.ticker,
+      isin: identifier.isin,
+      currency,
+      price,
+      source: raw.source === "example" ? "example" : "user",
+      updatedAt: updatedAt || new Date().toISOString(),
+    };
+  }
+
+  function prepareImport(payload) {
+    const data = payload && payload.data ? payload.data : payload;
+    if (!data || (!Array.isArray(data.transactions) && !Array.isArray(data.quotes))) {
+      throw new Error("This file is not a Keystone portfolio backup.");
+    }
+    if (payload.version && Number(payload.version) !== STORAGE_VERSION) {
+      throw new Error(`Backup version ${payload.version} is not supported.`);
+    }
+
+    const importedTransactions = Array.isArray(data.transactions)
+      ? data.transactions.map(normalizeLoadedTransaction).map((transaction) => ({
+        ...transaction,
+        id: uid(),
+        source: transaction.source === "example" ? "example" : "user",
+      }))
+      : [];
+    const importedQuotes = Array.isArray(data.quotes)
+      ? data.quotes.map(normalizeImportQuote)
+      : Object.entries(data.quotes || {}).map(([key, quote], index) => normalizeImportQuote(
+        { ...quote, key },
+        index,
+      ));
+
+    const comparison = [...app.portfolio.transactions];
+    const items = importedTransactions.map((transaction) => {
+      const exact = Logic.findExactDuplicates(transaction, comparison);
+      if (exact.length) {
+        return { transaction, disposition: "exact", matches: exact };
+      }
+      const near = Logic.findNearDuplicates(transaction, comparison);
+      comparison.push(transaction);
+      return { transaction, disposition: near.length ? "near" : "new", matches: near };
+    });
+
+    const quoteUpdates = importedQuotes.filter((quote) => {
+      const existing = app.portfolio.quotes[quote.key];
+      return !existing || new Date(quote.updatedAt) > new Date(existing.updatedAt);
+    });
+
+    return {
+      items,
+      quoteUpdates,
+      importedTransactionCount: importedTransactions.length,
+      exactCount: items.filter((item) => item.disposition === "exact").length,
+      nearCount: items.filter((item) => item.disposition === "near").length,
+      newCount: items.filter((item) => item.disposition === "new").length,
+    };
+  }
+
+  function renderImportPreview() {
+    const plan = app.importPlan;
+    if (!plan) {
+      return;
+    }
+    const nearOverridden = $("import-override-near").checked;
+    const importCount = plan.newCount + (nearOverridden ? plan.nearCount : 0);
+    $("import-preview").innerHTML = `
+      <div class="import-counts">
+        <div class="import-count"><strong>${importCount}</strong><span>To import</span></div>
+        <div class="import-count"><strong>${plan.exactCount}</strong><span>Exact duplicates</span></div>
+        <div class="import-count"><strong>${plan.nearCount}</strong><span>Likely near-duplicates</span></div>
+      </div>
+      <p class="import-note">
+        ${plan.quoteUpdates.length} newer ${
+          plan.quoteUpdates.length === 1 ? "quote is" : "quotes are"
+        } ready to merge. Newer local quotes are preserved.
+        Exact duplicates are always skipped.
+      </p>
+      ${plan.nearCount ? `
+        <p class="import-note">
+          Likely matches are skipped unless you explicitly select the override below.
+        </p>
+      ` : ""}
+    `;
+    $("import-override-row").hidden = plan.nearCount === 0;
+    $("confirm-import-button").textContent = `Import ${importCount} ${
+      importCount === 1 ? "transaction" : "transactions"
+    }`;
+    $("confirm-import-button").disabled = importCount === 0 && plan.quoteUpdates.length === 0;
+  }
+
+  async function readImportFile(event) {
+    const file = event.target.files && event.target.files[0];
+    if (!file) {
+      return;
+    }
+    try {
+      if (file.size > MAX_IMPORT_BYTES) {
+        throw new Error("This backup is larger than 5 MB.");
+      }
+      const payload = JSON.parse(await file.text());
+      app.importPlan = prepareImport(payload);
+      $("import-override-near").checked = false;
+      renderImportPreview();
+      $("import-dialog").showModal();
+    } catch (error) {
+      showToast(`Import failed: ${error.message}`, true);
+    } finally {
+      $("backup-file-input").value = "";
+    }
+  }
+
+  async function confirmImport() {
+    if (!app.importPlan) {
+      return;
+    }
+    const plan = app.importPlan;
+    const includeNear = $("import-override-near").checked;
+    const added = plan.items
+      .filter((item) => item.disposition === "new" || (includeNear && item.disposition === "near"))
+      .map((item) => item.transaction);
+    const transactions = [...app.portfolio.transactions, ...added];
+    const sequence = Logic.validatePositionSequence(transactions);
+    if (!sequence.valid) {
+      showToast(`Import blocked: ${sequence.message}`, true);
+      return;
+    }
+    const quotes = { ...app.portfolio.quotes };
+    for (const quote of plan.quoteUpdates) {
+      quotes[quote.key] = quote;
+    }
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      transactions,
+      quotes,
+    }, `Imported ${added.length} ${
+      added.length === 1 ? "transaction" : "transactions"
+    } and ${plan.quoteUpdates.length} ${plan.quoteUpdates.length === 1 ? "quote" : "quotes"}.`);
+    if (success) {
+      $("import-dialog").close();
+      app.importPlan = null;
+    }
+  }
+
+  function closeDialog(dialogId) {
+    const dialog = $(dialogId);
+    if (dialog && dialog.open) {
+      dialog.close();
+    }
+  }
+
+  function clearFilters() {
+    $("transaction-search").value = "";
+    $("transaction-side-filter").value = "all";
+    $("transaction-status-filter").value = "all";
+    $("transaction-currency-filter").value = "all";
+    renderTransactions();
+  }
+
+  function attachEvents() {
+    document.querySelectorAll("[data-view-target]").forEach((button) => {
+      button.addEventListener("click", () => {
+        setView(button.dataset.viewTarget, true);
+      });
+    });
+
+    document.querySelectorAll("[data-open-transaction]").forEach((button) => {
+      button.addEventListener("click", () => openTransactionDialog());
+    });
+    $("add-transaction-button").addEventListener("click", () => openTransactionDialog());
+    $("load-example-button").addEventListener("click", loadExamples);
+    $("load-example-inline-button").addEventListener("click", loadExamples);
+    $("remove-example-button").addEventListener("click", removeExamples);
+
+    $("export-button").addEventListener("click", exportBackup);
+    $("import-button").addEventListener("click", () => $("backup-file-input").click());
+    $("backup-file-input").addEventListener("change", readImportFile);
+    $("retry-storage-button").addEventListener("click", async () => {
+      app.storage = new window.LocalPortfolioStorage();
+      await initializeStorage();
+      renderAll();
+    });
+
+    $("dashboard-currency").addEventListener("change", async (event) => {
+      const previousCurrency = app.selectedCurrency;
+      app.selectedCurrency = event.target.value;
+      const success = await persistPortfolio({
+        ...app.portfolio,
+        preferences: {
+          ...app.portfolio.preferences,
+          dashboardCurrency: app.selectedCurrency,
+        },
+      });
+      if (!success) {
+        app.selectedCurrency = previousCurrency;
+        renderDashboard();
+      }
+    });
+
+    ["transaction-search", "transaction-side-filter", "transaction-status-filter", "transaction-currency-filter"]
+      .forEach((id) => {
+        const eventName = id === "transaction-search" ? "input" : "change";
+        $(id).addEventListener(eventName, renderTransactions);
+      });
+    $("clear-filters-button").addEventListener("click", clearFilters);
+
+    $("transaction-form").addEventListener("submit", handleTransactionSubmit);
+    $("transaction-form").addEventListener("input", (event) => {
+      if (["quantity", "unitPrice", "fees", "side", "currency"].includes(event.target.name)) {
+        updateComputedTotal();
+      }
+    });
+    $("transaction-form").addEventListener("change", updateComputedTotal);
+
+    document.querySelectorAll("[data-close-dialog]").forEach((button) => {
+      button.addEventListener("click", () => closeDialog(button.dataset.closeDialog));
+    });
+    $("duplicate-cancel-button").addEventListener("click", () => closeDialog("duplicate-dialog"));
+    $("override-duplicate-button").addEventListener("click", overrideNearDuplicate);
+    $("review-duplicate-button").addEventListener("click", reviewMatchingTransaction);
+
+    $("holding-list").addEventListener("click", (event) => {
+      const button = event.target.closest("[data-open-holding]");
+      if (button) {
+        openHoldingDialog(button.dataset.openHolding);
+      }
+    });
+    $("quote-form").addEventListener("submit", saveQuote);
+    $("holding-quote").addEventListener("input", () => {
+      $("quote-error").textContent = "";
+      $("holding-quote").removeAttribute("aria-invalid");
+    });
+
+    $("transaction-list").addEventListener("click", (event) => {
+      const editButton = event.target.closest("[data-edit-transaction]");
+      const deleteButton = event.target.closest("[data-delete-transaction]");
+      if (editButton) {
+        openTransactionDialog(editButton.dataset.editTransaction);
+      }
+      if (deleteButton) {
+        requestDeleteTransaction(deleteButton.dataset.deleteTransaction);
+      }
+    });
+    $("confirm-delete-button").addEventListener("click", confirmDeleteTransaction);
+
+    $("import-override-near").addEventListener("change", renderImportPreview);
+    $("confirm-import-button").addEventListener("click", confirmImport);
+
+    document.querySelectorAll("dialog").forEach((dialog) => {
+      dialog.addEventListener("click", (event) => {
+        if (event.target !== dialog) {
+          return;
+        }
+        const rect = dialog.getBoundingClientRect();
+        const withinDialog = event.clientX >= rect.left &&
+          event.clientX <= rect.right &&
+          event.clientY >= rect.top &&
+          event.clientY <= rect.bottom;
+        if (!withinDialog) {
+          dialog.close();
+        }
+      });
+    });
+  }
+
+  async function boot() {
+    attachEvents();
+    await initializeStorage();
+    renderAll();
+    if (window.location.hash === "#transactions") {
+      setView("transactions");
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})();

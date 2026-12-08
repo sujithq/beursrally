@@ -1,0 +1,109 @@
+# Keystone Portfolio
+
+A polished, dependency-free stock portfolio tracker that runs entirely in the browser. There is no
+backend, account, telemetry, package install, market-price service, or network dependency.
+
+## GitHub Pages
+
+The app is published from [`sujithq/beursrally`](https://github.com/sujithq/beursrally) at
+**[sujithq.github.io/beursrally](https://sujithq.github.io/beursrally/)**. Every push to `main` runs
+the calculation tests and deploys the repository root through
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+
+## Open the app
+
+- **Hosted:** open [sujithq.github.io/beursrally](https://sujithq.github.io/beursrally/).
+- **Directly:** open [`index.html`](index.html) in a modern browser.
+- **Verified preview:** `http://127.0.0.1:4173/` is running from this session while the preview process remains active.
+- **Automated calculation tests:** run `node tests.js` from this folder.
+
+The direct-file path was verified in an isolated Microsoft Edge profile. IndexedDB became ready and
+all local scripts loaded under `file:`.
+
+## What is included
+
+- Create, edit, and delete buy/sell transactions with instrument name, ticker, ISIN, execution
+  timestamp, status, quantity, unit price, fees, currency, and computed cash total.
+- EUR is the default entry currency; USD, GBP, CHF, CAD, AUD, JPY, DKK, SEK, NOK, PLN, and HKD are
+  available. Imported three-letter currencies also remain editable.
+- A normalized fingerprint blocks exact duplicates across instrument identifier, timestamp, side,
+  quantity, unit price, fees, and currency. The matching stored record is displayed.
+- Likely near-duplicates require a deliberate override. The same protection is available during JSON
+  import.
+- Holdings show shares owned, weighted average buy price excluding fees, all-in break-even, invested
+  capital, current quote, current value, unrealized amount, and unrealized percent.
+- Every holding has an SVG performance chart comparing invested capital with market value at the
+  latest manually maintained quote.
+- Search and filter transactions by text, side, status, and currency.
+- JSON backup export/import, field-level validation, oversell validation, accessible native dialogs,
+  responsive desktop/mobile layouts, and a genuine empty state.
+- “Load example” is click-only. It never preloads during startup. Example records and their quote are
+  marked and removable through **Remove example data**.
+
+## Local persistence and backups
+
+The app first uses IndexedDB (`folio-local-portfolio`). If IndexedDB is unavailable or does not
+respond, it falls back to localStorage and shows a persistent warning. A failed save does not commit
+the visible portfolio change. All data remains scoped to that browser/profile and origin.
+
+Browser cleanup, a private profile, or switching browsers/origins can remove or hide local data.
+Use **Export** regularly and keep the JSON file private. The app has no recovery service.
+
+## Calculation model
+
+- Only `executed` transactions affect open holdings.
+- Each currency is isolated. The app does **not** fetch rates or sum EUR and USD as if they were equal.
+- Average buy price is gross purchase basis divided by remaining shares, excluding fees.
+- All-in break-even includes remaining proportional purchase fees.
+- A sell proportionally reduces remaining gross and fee basis. Its own sell fee reduces net proceeds
+  but is not added to the remaining holding basis; realized P/L is not tracked.
+- Pending/cancelled entries remain visible but do not affect holdings.
+- Quotes are manual snapshots and do not alter historical transactions.
+
+The screenshot example is represented with consistent EUR settlement values. It contains three
+Akamai entries and a removable manual quote; the first two same-day transactions are deliberately
+part of the trusted example set while normal user-entry duplicate checks remain active.
+
+## Verification performed
+
+- `node --check logic.js`
+- `node --check storage.js`
+- `node --check app.js`
+- `node tests.js` — **11 focused tests passed**
+  - normalized exact fingerprints and edit exclusion
+  - exact and near-duplicate boundaries
+  - buy/sell totals
+  - weighted average and all-in break-even
+  - partial-sell basis
+  - pending/cancelled exclusion
+  - currency separation
+  - oversell rejection
+  - quote-driven timeline values
+- Preview server responded successfully at `http://127.0.0.1:4173/`.
+- Playwright browser checks completed at 1440×1000 and 390×844:
+  - no browser console errors or horizontal overflow
+  - IndexedDB persistence after reload
+  - three removable examples produced 61 shares and €5,025.34 invested; changing the manual quote
+    to €85 recalculated value to €5,185.00 and unrealized return to €159.66, then the sample quote
+    was restored to €84.10
+  - exact duplicate blocked with matching record visible and no count increase
+  - near duplicate exposed the explicit override and did not save automatically
+  - validation displayed field-level errors without changing the count
+  - holding detail rendered six native SVG chart points and updated on quote save
+  - JSON export contained 3 transactions and 1 quote; importing the same backup skipped all
+    3 exact duplicates and disabled the import action
+- Direct `file:` loading was inspected through local Edge DevTools: `logic.js`, `storage.js`, and
+  `app.js` loaded, with `Saved with IndexedDB` and no storage warning.
+
+## Limitations
+
+- No FX conversion, live quote feed, tax-lot accounting, realized-gain reporting, corporate actions,
+  dividends, or cross-device synchronization.
+- Currency symbols/formatting follow the browser locale; calculations retain decimal input values.
+- Data is local to one browser/profile. Export JSON before clearing browser storage or changing
+  devices.
+
+## Review captures
+
+The [`screenshots`](screenshots) folder contains the reference input plus final empty, desktop,
+mobile, performance, exact-duplicate, and near-duplicate review captures.

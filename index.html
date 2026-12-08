@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f3ee">
+  <meta
+    name="description"
+    content="A private, local-only stock portfolio tracker with duplicate protection and manual quotes."
+  >
+  <title>Keystone Portfolio</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true" width="0" height="0">
+    <symbol id="icon-plus" viewBox="0 0 24 24">
+      <path d="M12 5v14M5 12h14"/>
+    </symbol>
+    <symbol id="icon-grid" viewBox="0 0 24 24">
+      <rect x="4" y="4" width="6" height="6" rx="1.5"/>
+      <rect x="14" y="4" width="6" height="6" rx="1.5"/>
+      <rect x="4" y="14" width="6" height="6" rx="1.5"/>
+      <rect x="14" y="14" width="6" height="6" rx="1.5"/>
+    </symbol>
+    <symbol id="icon-receipt" viewBox="0 0 24 24">
+      <path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/>
+      <path d="M9 8h6M9 12h6"/>
+    </symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24">
+      <path d="M12 4v11m0 0 4-4m-4 4-4-4M5 20h14"/>
+    </symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24">
+      <path d="M12 16V5m0 0-4 4m4-4 4 4M5 20h14"/>
+    </symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24">
+      <circle cx="11" cy="11" r="6.5"/>
+      <path d="m16 16 4 4"/>
+    </symbol>
+    <symbol id="icon-more" viewBox="0 0 24 24">
+      <circle cx="5" cy="12" r="1"/>
+      <circle cx="12" cy="12" r="1"/>
+      <circle cx="19" cy="12" r="1"/>
+    </symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24">
+      <path d="M5 12h14m-5-5 5 5-5 5"/>
+    </symbol>
+    <symbol id="icon-trend" viewBox="0 0 24 24">
+      <path d="m4 17 5-5 4 3 7-9"/>
+      <path d="M15 6h5v5"/>
+    </symbol>
+    <symbol id="icon-shield" viewBox="0 0 24 24">
+      <path d="M12 3 5 6v5c0 4.4 2.9 8.4 7 10 4.1-1.6 7-5.6 7-10V6z"/>
+      <path d="m9 12 2 2 4-4"/>
+    </symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24">
+      <path d="m4 16-.5 4.5L8 20l11-11-4-4zM13.5 6.5l4 4"/>
+    </symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24">
+      <path d="M4 7h16M9 7V4h6v3m3 0-1 14H7L6 7m4 4v6m4-6v6"/>
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24">
+      <path d="m6 6 12 12M18 6 6 18"/>
+    </symbol>
+    <symbol id="icon-warning" viewBox="0 0 24 24">
+      <path d="M12 3 2.8 20h18.4z"/>
+      <path d="M12 9v5m0 3.5v.5"/>
+    </symbol>
+    <symbol id="icon-check" viewBox="0 0 24 24">
+      <path d="m5 12 4 4L19 6"/>
+    </symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="9"/>
+      <path d="M12 11v6m0-10v.5"/>
+    </symbol>
+  </svg>
+
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a class="brand" href="#dashboard" aria-label="Keystone Portfolio home">
+        <span class="brand-mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+        </span>
+        <span class="brand-copy">
+          <strong>Keystone</strong>
+          <small>Portfolio</small>
+        </span>
+      </a>
+
+      <nav class="primary-nav">
+        <button class="nav-item is-active" type="button" data-view-target="dashboard" aria-current="page">
+          <svg aria-hidden="true"><use href="#icon-grid"/></svg>
+          <span>Overview</span>
+        </button>
+        <button class="nav-item" type="button" data-view-target="transactions">
+          <svg aria-hidden="true"><use href="#icon-receipt"/></svg>
+          <span>Transactions</span>
+          <span class="nav-count" id="nav-transaction-count">0</span>
+        </button>
+      </nav>
+
+      <div class="privacy-note">
+        <span class="privacy-icon">
+          <svg aria-hidden="true"><use href="#icon-shield"/></svg>
+        </span>
+        <div>
+          <strong>Private by design</strong>
+          <p>Your portfolio stays in this browser. No account, sync, or server.</p>
+        </div>
+      </div>
+
+      <div class="sidebar-foot">
+        <span class="storage-dot" id="storage-dot" aria-hidden="true"></span>
+        <span id="storage-mode-label">Checking storage</span>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="mobile-brand">
+          <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+          <strong>Keystone</strong>
+        </div>
+        <div class="topbar-title">
+          <p class="eyebrow" id="page-eyebrow">Your portfolio</p>
+          <h1 id="page-title">Overview</h1>
+        </div>
+        <div class="topbar-actions">
+          <button class="button button-ghost compact-action" type="button" id="import-button">
+            <svg aria-hidden="true"><use href="#icon-upload"/></svg>
+            <span>Import</span>
+          </button>
+          <button class="button button-ghost compact-action" type="button" id="export-button">
+            <svg aria-hidden="true"><use href="#icon-download"/></svg>
+            <span>Export</span>
+          </button>
+          <button class="button button-primary" type="button" id="add-transaction-button">
+            <svg aria-hidden="true"><use href="#icon-plus"/></svg>
+            <span>Add transaction</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="storage-banner" id="storage-banner" role="status" hidden>
+        <svg aria-hidden="true"><use href="#icon-warning"/></svg>
+        <p id="storage-banner-message"></p>
+        <button class="text-button" type="button" id="retry-storage-button">Retry</button>
+      </div>
+
+      <main id="main-content">
+        <section class="view is-active" id="dashboard-view" aria-labelledby="dashboard-heading">
+          <div class="section-heading dashboard-heading">
+            <div>
+              <p class="eyebrow">Portfolio pulse</p>
+              <h2 id="dashboard-heading">A clearer view of what you own.</h2>
+              <p class="section-copy">Cost, value, and performance in one quiet place.</p>
+            </div>
+            <div class="currency-control">
+              <label for="dashboard-currency">Reporting currency</label>
+              <select id="dashboard-currency" aria-describedby="currency-explanation">
+                <option value="EUR">EUR</option>
+              </select>
+              <span class="field-hint" id="currency-explanation">Positions are grouped by currency.</span>
+            </div>
+          </div>
+
+          <div class="metrics-grid" id="metrics-grid" aria-live="polite">
+            <article class="metric-card metric-card-featured">
+              <div class="metric-top">
+                <span>Market value</span>
+                <span class="metric-icon"><svg aria-hidden="true"><use href="#icon-trend"/></svg></span>
+              </div>
+              <strong class="metric-value" id="metric-market-value">€0.00</strong>
+              <p id="metric-market-note">Add a quote to value your holdings.</p>
+            </article>
+            <article class="metric-card">
+              <span>Invested capital</span>
+              <strong class="metric-value" id="metric-invested">€0.00</strong>
+              <p id="metric-invested-note">Includes purchase fees.</p>
+            </article>
+            <article class="metric-card">
+              <span>Unrealized return</span>
+              <strong class="metric-value" id="metric-return">€0.00</strong>
+              <p id="metric-return-note">Available after adding a quote.</p>
+            </article>
+            <article class="metric-card">
+              <span>Open positions</span>
+              <strong class="metric-value" id="metric-holdings">0</strong>
+              <p id="metric-holdings-note">Executed transactions only.</p>
+            </article>
+          </div>
+
+          <div class="dashboard-grid">
+            <section class="panel holdings-panel" aria-labelledby="holdings-heading">
+              <div class="panel-header">
+                <div>
+                  <p class="eyebrow">Current positions</p>
+                  <h3 id="holdings-heading">Holdings</h3>
+                </div>
+                <span class="panel-meta" id="holdings-meta">0 instruments</span>
+              </div>
+
+              <div class="holdings-empty empty-state" id="holdings-empty">
+                <div class="empty-illustration" aria-hidden="true">
+                  <span class="empty-orbit empty-orbit-one"></span>
+                  <span class="empty-orbit empty-orbit-two"></span>
+                  <span class="empty-chart">
+                    <i></i><i></i><i></i><i></i>
+                  </span>
+                </div>
+                <h4>Build your portfolio, privately.</h4>
+                <p>Add your first executed purchase or preview the screenshot-based sample.</p>
+                <div class="empty-actions">
+                  <button class="button button-primary" type="button" data-open-transaction>
+                    <svg aria-hidden="true"><use href="#icon-plus"/></svg>
+                    Add transaction
+                  </button>
+                  <button class="button button-secondary" type="button" id="load-example-button">
+                    Load example
+                  </button>
+                </div>
+              </div>
+
+              <div class="holding-list" id="holding-list" role="list" hidden></div>
+            </section>
+
+            <aside class="panel allocation-panel" aria-labelledby="allocation-heading">
+              <div class="panel-header">
+                <div>
+                  <p class="eyebrow">At a glance</p>
+                  <h3 id="allocation-heading">Position mix</h3>
+                </div>
+              </div>
+              <div id="allocation-content"></div>
+              <div class="manual-quote-note">
+                <svg aria-hidden="true"><use href="#icon-info"/></svg>
+                <p>Quotes are maintained by you. No market feed or automatic pricing runs.</p>
+              </div>
+            </aside>
+          </div>
+
+          <section class="panel recent-panel" aria-labelledby="recent-heading">
+            <div class="panel-header">
+              <div>
+                <p class="eyebrow">Latest entries</p>
+                <h3 id="recent-heading">Recent transactions</h3>
+              </div>
+              <button class="text-button with-icon" type="button" data-view-target="transactions">
+                View all
+                <svg aria-hidden="true"><use href="#icon-arrow"/></svg>
+              </button>
+            </div>
+            <div id="recent-transactions"></div>
+          </section>
+        </section>
+
+        <section class="view" id="transactions-view" aria-labelledby="transactions-heading" hidden>
+          <div class="section-heading transaction-heading">
+            <div>
+              <p class="eyebrow">Your activity</p>
+              <h2 id="transactions-heading">Transactions</h2>
+              <p class="section-copy">Review, edit, filter, and reconcile every entry.</p>
+            </div>
+            <div class="transaction-heading-actions">
+              <button class="button button-secondary" type="button" id="load-example-inline-button">
+                Load example
+              </button>
+              <button class="button button-danger-quiet" type="button" id="remove-example-button" hidden>
+                Remove example data
+              </button>
+            </div>
+          </div>
+
+          <section class="panel transaction-panel" aria-label="Transaction list">
+            <div class="filter-bar">
+              <div class="search-field">
+                <svg aria-hidden="true"><use href="#icon-search"/></svg>
+                <label class="sr-only" for="transaction-search">Search transactions</label>
+                <input
+                  id="transaction-search"
+                  type="search"
+                  placeholder="Company, ticker, or ISIN"
+                  autocomplete="off"
+                >
+              </div>
+              <label>
+                <span class="sr-only">Side</span>
+                <select id="transaction-side-filter">
+                  <option value="all">All sides</option>
+                  <option value="buy">Buys</option>
+                  <option value="sell">Sells</option>
+                </select>
+              </label>
+              <label>
+                <span class="sr-only">Status</span>
+                <select id="transaction-status-filter">
+                  <option value="all">All statuses</option>
+                  <option value="executed">Executed</option>
+                  <option value="pending">Pending</option>
+                  <option value="cancelled">Cancelled</option>
+                </select>
+              </label>
+              <label>
+                <span class="sr-only">Currency</span>
+                <select id="transaction-currency-filter">
+                  <option value="all">All currencies</option>
+                </select>
+              </label>
+              <button class="button button-ghost clear-filter" type="button" id="clear-filters-button">
+                Clear
+              </button>
+            </div>
+            <div class="results-summary" id="transaction-results-summary"></div>
+            <div id="transaction-list"></div>
+          </section>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <input class="sr-only" id="backup-file-input" type="file" accept=".json,application/json">
+
+  <dialog class="modal transaction-modal" id="transaction-dialog" aria-labelledby="transaction-dialog-title">
+    <form id="transaction-form" novalidate>
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow" id="transaction-dialog-eyebrow">New entry</p>
+          <h2 id="transaction-dialog-title">Add transaction</h2>
+        </div>
+        <button class="icon-button" type="button" data-close-dialog="transaction-dialog" aria-label="Close">
+          <svg aria-hidden="true"><use href="#icon-close"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="form-error-summary" id="transaction-error-summary" role="alert" hidden></div>
+
+        <fieldset class="form-section">
+          <legend>Instrument</legend>
+          <div class="form-grid">
+            <label class="field field-wide">
+              <span>Company or instrument</span>
+              <input id="transaction-company" name="company" type="text" maxlength="140" autocomplete="off" required>
+              <small class="field-error" data-error-for="company"></small>
+            </label>
+            <label class="field">
+              <span>Ticker</span>
+              <input id="transaction-ticker" name="ticker" type="text" maxlength="24" autocomplete="off" placeholder="AKAM">
+              <small class="field-error" data-error-for="ticker"></small>
+            </label>
+            <label class="field">
+              <span>ISIN</span>
+              <input id="transaction-isin" name="isin" type="text" maxlength="12" autocomplete="off" placeholder="US00971T1016">
+              <small class="field-hint">Ticker or ISIN is required.</small>
+              <small class="field-error" data-error-for="isin"></small>
+              <small class="field-error" data-error-for="identifier"></small>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="form-section">
+          <legend>Execution</legend>
+          <div class="form-grid">
+            <div class="field field-wide">
+              <span>Side</span>
+              <div class="segmented-control">
+                <label>
+                  <input type="radio" name="side" value="buy" checked>
+                  <span>Buy</span>
+                </label>
+                <label>
+                  <input type="radio" name="side" value="sell">
+                  <span>Sell</span>
+                </label>
+              </div>
+              <small class="field-error" data-error-for="side"></small>
+            </div>
+            <label class="field">
+              <span>Executed on</span>
+              <input id="transaction-executed-at" name="executedAt" type="datetime-local" step="1" required>
+              <small class="field-error" data-error-for="executedAt"></small>
+            </label>
+            <label class="field">
+              <span>Status</span>
+              <select id="transaction-status" name="status">
+                <option value="executed">Executed</option>
+                <option value="pending">Pending</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+              <small class="field-error" data-error-for="status"></small>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="form-section">
+          <legend>Amount</legend>
+          <div class="form-grid form-grid-amount">
+            <label class="field">
+              <span>Quantity</span>
+              <input id="transaction-quantity" name="quantity" type="number" inputmode="decimal" min="0" step="any" required>
+              <small class="field-error" data-error-for="quantity"></small>
+            </label>
+            <label class="field">
+              <span>Unit price</span>
+              <input id="transaction-price" name="unitPrice" type="number" inputmode="decimal" min="0" step="any" required>
+              <small class="field-error" data-error-for="unitPrice"></small>
+            </label>
+            <label class="field">
+              <span>Currency</span>
+              <select id="transaction-currency" name="currency">
+                <option value="EUR">EUR — Euro</option>
+                <option value="USD">USD — US dollar</option>
+                <option value="GBP">GBP — British pound</option>
+                <option value="CHF">CHF — Swiss franc</option>
+                <option value="CAD">CAD — Canadian dollar</option>
+                <option value="AUD">AUD — Australian dollar</option>
+                <option value="JPY">JPY — Japanese yen</option>
+                <option value="DKK">DKK — Danish krone</option>
+                <option value="SEK">SEK — Swedish krona</option>
+                <option value="NOK">NOK — Norwegian krone</option>
+                <option value="PLN">PLN — Polish złoty</option>
+                <option value="HKD">HKD — Hong Kong dollar</option>
+              </select>
+              <small class="field-error" data-error-for="currency"></small>
+            </label>
+            <label class="field">
+              <span>Fees</span>
+              <input id="transaction-fees" name="fees" type="number" inputmode="decimal" min="0" step="any" value="0" required>
+              <small class="field-error" data-error-for="fees"></small>
+            </label>
+          </div>
+          <div class="computed-total" aria-live="polite">
+            <div>
+              <span>Computed transaction total</span>
+              <small id="total-calculation">Quantity × unit price + fees</small>
+            </div>
+            <strong id="computed-transaction-total">€0.00</strong>
+          </div>
+          <p class="form-note">All fields use one transaction currency. Currency conversion is intentionally not performed.</p>
+        </fieldset>
+      </div>
+      <div class="modal-footer">
+        <button class="button button-ghost" type="button" data-close-dialog="transaction-dialog">Cancel</button>
+        <button class="button button-primary" type="submit" id="save-transaction-button">Save transaction</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal narrow-modal" id="duplicate-dialog" aria-labelledby="duplicate-dialog-title">
+    <div class="modal-header">
+      <div>
+        <span class="dialog-icon dialog-icon-warning"><svg aria-hidden="true"><use href="#icon-warning"/></svg></span>
+        <p class="eyebrow" id="duplicate-dialog-eyebrow">Duplicate check</p>
+        <h2 id="duplicate-dialog-title">This transaction already exists</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="duplicate-dialog" aria-label="Close">
+        <svg aria-hidden="true"><use href="#icon-close"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="dialog-lead" id="duplicate-dialog-message"></p>
+      <div class="duplicate-records" id="duplicate-records"></div>
+      <p class="dialog-footnote" id="duplicate-dialog-footnote"></p>
+    </div>
+    <div class="modal-footer">
+      <button class="button button-ghost" type="button" id="duplicate-cancel-button">Return to form</button>
+      <button class="button button-secondary" type="button" id="review-duplicate-button">Review existing</button>
+      <button class="button button-danger" type="button" id="override-duplicate-button" hidden>
+        Save near-duplicate anyway
+      </button>
+    </div>
+  </dialog>
+
+  <dialog class="modal detail-modal" id="holding-dialog" aria-labelledby="holding-dialog-title">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow" id="holding-dialog-eyebrow">Holding detail</p>
+        <h2 id="holding-dialog-title">Holding</h2>
+        <p class="dialog-subtitle" id="holding-dialog-subtitle"></p>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="holding-dialog" aria-label="Close">
+        <svg aria-hidden="true"><use href="#icon-close"/></svg>
+      </button>
+    </div>
+    <div class="modal-body detail-body">
+      <div class="detail-stats" id="holding-detail-stats"></div>
+      <section class="chart-section" aria-labelledby="performance-chart-heading">
+        <div class="chart-heading">
+          <div>
+            <p class="eyebrow">Performance</p>
+            <h3 id="performance-chart-heading">Capital evolution</h3>
+          </div>
+          <div class="chart-legend" aria-hidden="true">
+            <span><i class="legend-invested"></i>Invested capital</span>
+            <span><i class="legend-market"></i>Latest quote value</span>
+          </div>
+        </div>
+        <div id="holding-chart" class="chart-wrap"></div>
+      </section>
+      <section class="quote-section" aria-labelledby="quote-form-heading">
+        <div>
+          <p class="eyebrow">Manual pricing</p>
+          <h3 id="quote-form-heading">Update current quote</h3>
+          <p class="section-copy">This quote is used for the current value and chart. It never changes purchase records.</p>
+        </div>
+        <form class="quote-form" id="quote-form" novalidate>
+          <label class="field">
+            <span>Quote per share <strong id="quote-currency-label">EUR</strong></span>
+            <input id="holding-quote" type="number" min="0" step="any" inputmode="decimal" required>
+            <small class="field-error" id="quote-error"></small>
+          </label>
+          <button class="button button-primary" type="submit">Save quote</button>
+        </form>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog class="modal narrow-modal" id="delete-dialog" aria-labelledby="delete-dialog-title">
+    <div class="modal-header">
+      <div>
+        <span class="dialog-icon dialog-icon-danger"><svg aria-hidden="true"><use href="#icon-trash"/></svg></span>
+        <p class="eyebrow">Permanent action</p>
+        <h2 id="delete-dialog-title">Delete this transaction?</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="delete-dialog" aria-label="Close">
+        <svg aria-hidden="true"><use href="#icon-close"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="dialog-lead">This removes the record from this browser and recalculates your holdings.</p>
+      <div id="delete-record-summary"></div>
+    </div>
+    <div class="modal-footer">
+      <button class="button button-ghost" type="button" data-close-dialog="delete-dialog">Keep transaction</button>
+      <button class="button button-danger" type="button" id="confirm-delete-button">Delete transaction</button>
+    </div>
+  </dialog>
+
+  <dialog class="modal narrow-modal" id="import-dialog" aria-labelledby="import-dialog-title">
+    <div class="modal-header">
+      <div>
+        <p class="eyebrow">JSON backup</p>
+        <h2 id="import-dialog-title">Review import</h2>
+      </div>
+      <button class="icon-button" type="button" data-close-dialog="import-dialog" aria-label="Close">
+        <svg aria-hidden="true"><use href="#icon-close"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div id="import-preview"></div>
+      <label class="override-check" id="import-override-row" hidden>
+        <input type="checkbox" id="import-override-near">
+        <span>
+          <strong>Import likely near-duplicates too</strong>
+          <small>Exact duplicate fingerprints will always be skipped.</small>
+        </span>
+      </label>
+    </div>
+    <div class="modal-footer">
+      <button class="button button-ghost" type="button" data-close-dialog="import-dialog">Cancel</button>
+      <button class="button button-primary" type="button" id="confirm-import-button">Import backup</button>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="true"></div>
+
+  <noscript>
+    <div class="noscript-warning">Keystone requires JavaScript to calculate and save your portfolio.</div>
+  </noscript>
+
+  <script src="logic.js"></script>
+  <script src="storage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
