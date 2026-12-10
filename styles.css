@@ -1371,7 +1371,8 @@
   }
 
   .inline-quote-action {
-    display: inline-block;
+    display: block;
+    max-width: 100%;
     margin-top: 4px;
     padding: 0;
     border: 0;
@@ -1380,6 +1381,8 @@
     font: inherit;
     font-size: 0.64rem;
     font-weight: 750;
+    overflow-wrap: anywhere;
+    text-align: left;
     text-decoration: underline;
     text-underline-offset: 2px;
   }
@@ -1554,6 +1557,7 @@
   .modal {
     width: min(760px, calc(100vw - 32px));
     max-height: min(92vh, 920px);
+    max-height: min(calc(100dvh - 32px), 920px);
     padding: 0;
     overflow: hidden;
     border: 1px solid rgba(200, 203, 194, 0.9);
@@ -1876,6 +1880,24 @@
     width: min(880px, calc(100vw - 32px));
   }
 
+  .detail-modal[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .detail-modal > .modal-header {
+    flex: 0 0 auto;
+  }
+
+  .detail-modal > .detail-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 24px 28px;
+  }
+
   .dialog-subtitle {
     margin-top: 5px;
     color: var(--ink-soft);
@@ -1884,6 +1906,7 @@
 
   .detail-body {
     padding-top: 20px;
+    padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
   }
 
   .detail-stats {

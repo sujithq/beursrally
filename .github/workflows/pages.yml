@@ -41,6 +41,7 @@ jobs:
           node --check scripts/update-market-history.mjs
           node tests.js
           node --test tests/quotes.test.mjs
+          node --test tests/dialog-layout.test.mjs
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

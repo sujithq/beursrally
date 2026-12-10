@@ -163,6 +163,8 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - Coca-Cola `KO` USD quote conversion to EUR
   - official BNY FE Precision NAV extraction
   - missing-FX failure behavior
+- `node --test tests/dialog-layout.test.mjs` — responsive flex/scroll contract for the holding
+  detail dialog at desktop and mobile viewport heights
 - `node scripts/update-quotes.mjs` — **13 prices published with 0 refresh errors**
 - Preview server responded successfully at `http://127.0.0.1:4180/`.
 - Playwright browser checks completed at desktop and 600px:

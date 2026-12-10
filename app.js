@@ -4,7 +4,7 @@
   const Logic = window.PortfolioLogic;
   const STORAGE_VERSION = 1;
   const BACKUP_FORMAT = "keystone-portfolio-backup";
-  const APP_BUILD_VERSION = "20261210-coca-workflow-ui";
+  const APP_BUILD_VERSION = "20261210-holding-dialog-scroll";
   const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
   const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
