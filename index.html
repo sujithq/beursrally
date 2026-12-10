@@ -147,6 +147,14 @@
         <button class="text-button" type="button" id="retry-storage-button">Retry</button>
       </div>
 
+      <div class="app-update-banner" id="app-update-banner" role="status" hidden>
+        <svg aria-hidden="true"><use href="#icon-info"/></svg>
+        <p id="app-update-summary">A newer Keystone Portfolio build is available.</p>
+        <button class="button button-secondary button-compact" type="button" id="reload-app-button">
+          Reload update
+        </button>
+      </div>
+
       <div class="data-quality-banner" id="data-quality-banner" role="alert" hidden>
         <svg aria-hidden="true"><use href="#icon-warning"/></svg>
         <div class="data-quality-content">
@@ -637,8 +645,8 @@
     <div class="noscript-warning">Keystone requires JavaScript to calculate and save your portfolio.</div>
   </noscript>
 
-  <script src="logic.js?v=20261210-coca-cola"></script>
-  <script src="storage.js?v=20261210-coca-cola"></script>
-  <script src="app.js?v=20261210-coca-cola"></script>
+  <script src="logic.js?v=20261210-coca-workflow-ui"></script>
+  <script src="storage.js?v=20261210-coca-workflow-ui"></script>
+  <script src="app.js?v=20261210-coca-workflow-ui"></script>
 </body>
 </html>

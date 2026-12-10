@@ -4,6 +4,7 @@
   const Logic = window.PortfolioLogic;
   const STORAGE_VERSION = 1;
   const BACKUP_FORMAT = "keystone-portfolio-backup";
+  const APP_BUILD_VERSION = "20261210-coca-workflow-ui";
   const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
   const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
@@ -666,8 +667,50 @@
     const [quoteResult] = await Promise.all([
       refreshPublishedQuotes({ announce }),
       refreshMarketHistory({ force: true }),
+      checkForAppUpdate(),
     ]);
     return quoteResult;
+  }
+
+  async function checkForAppUpdate() {
+    if (window.location.protocol === "file:") {
+      return false;
+    }
+    try {
+      const response = await fetch(new URL("app-version.json", document.baseURI), {
+        cache: "no-store",
+        headers: { Accept: "application/json" },
+      });
+      if (!response.ok) {
+        return false;
+      }
+      const payload = await response.json();
+      const availableVersion = Logic.cleanText(payload && payload.version);
+      const updateAvailable = Boolean(
+        availableVersion &&
+        availableVersion !== APP_BUILD_VERSION
+      );
+      $("app-update-banner").hidden = !updateAvailable;
+      if (updateAvailable) {
+        $("app-update-summary").textContent =
+          "A newer Keystone Portfolio build is available. Reload when no dialog is being edited.";
+      }
+      return updateAvailable;
+    } catch (error) {
+      console.warn("App version check unavailable:", error.message);
+      return false;
+    }
+  }
+
+  function reloadLatestApp() {
+    const hasOpenDialog = [...document.querySelectorAll("dialog")].some(
+      (dialog) => dialog.open,
+    );
+    if (hasOpenDialog) {
+      showToast("Close the open dialog before loading the updated app.", true);
+      return;
+    }
+    window.location.reload();
   }
 
   function scheduleQuoteRefresh() {
@@ -686,6 +729,7 @@
     quoteRefreshTimer = window.setInterval(() => {
       void refreshPublishedQuotes();
       void refreshMarketHistory();
+      void checkForAppUpdate();
     }, minutes * 60 * 1000);
   }
 
@@ -1158,6 +1202,13 @@
         : holding.quote.source === "published"
           ? `${holding.quote.stale ? "Auto stale" : "Auto"} · ${formatDate(quoteDate)}`
           : `Manual · ${formatDate(quoteDate)}`;
+      const manualQuote = app.portfolio.quotes[holding.key];
+      const publishedQuote = app.publishedQuotes[holding.key];
+      const canUsePublishedQuote = Boolean(
+        manualQuote &&
+        manualQuote.source === "user" &&
+        publishedQuote
+      );
       const marketLabel = holding.marketCurrency &&
         holding.marketCurrency !== holding.currency
         ? `${holding.marketCurrency} market · ${holding.currency}`
@@ -1194,7 +1245,20 @@
                 : formatHoldingPrice(holding.currentQuote, holding.currency)}
               ${quoteTrendMarkup(holding)}
             </strong>
-            <small>${escapeHtml(quoteSubtext)}</small>
+            <small>
+              ${escapeHtml(quoteSubtext)}
+              ${canUsePublishedQuote ? `
+                <button
+                  class="inline-quote-action"
+                  type="button"
+                  data-use-published-quote="${escapeHtml(holding.key)}"
+                  aria-label="Use scheduled quote for ${escapeHtml(holding.company)}"
+                >Use auto ${escapeHtml(formatHoldingPrice(
+                  publishedQuote.price,
+                  holding.currency,
+                ))}</button>
+              ` : ""}
+            </small>
           </div>
           <div class="holding-cell holding-return ${returnClass}" data-label="Return">
             <strong class="${returnClass}">${returnValue}</strong>
@@ -1848,9 +1912,14 @@
     $("quote-error").textContent = "";
     $("holding-quote").removeAttribute("aria-invalid");
     const manualQuote = app.portfolio.quotes[holding.key];
-    $("use-published-quote-button").hidden = !(
-      app.publishedQuotes[holding.key] && manualQuote && manualQuote.source === "user"
+    const publishedQuote = app.publishedQuotes[holding.key];
+    const canUsePublishedQuote = Boolean(
+      publishedQuote && manualQuote && manualQuote.source === "user"
     );
+    $("use-published-quote-button").hidden = !canUsePublishedQuote;
+    $("use-published-quote-button").textContent = canUsePublishedQuote
+      ? `Use scheduled quote ${formatHoldingPrice(publishedQuote.price, holding.currency)}`
+      : "Use scheduled quote";
 
     const unrealizedValue = holding.unrealizedGain == null
       ? "—"
@@ -1873,7 +1942,12 @@
           ? `${holding.quote.stale ? "Stale auto quote" : "Published quote"} · ${formatDate(
             holding.quote.asOf || holding.quote.updatedAt,
           )}`
-          : "Manual override")
+          : `Manual override${canUsePublishedQuote
+            ? ` · scheduled ${formatHoldingPrice(
+              publishedQuote.price,
+              holding.currency,
+            )} available`
+            : ""}`)
         : "No quote"],
       ["Current value", holding.currentValue == null
         ? "—"
@@ -2121,8 +2195,7 @@
     }
   }
 
-  async function usePublishedQuote() {
-    const holdingKey = app.activeHoldingKey;
+  async function restorePublishedQuote(holdingKey) {
     if (!holdingKey || !app.publishedQuotes[holdingKey]) {
       showToast("No scheduled quote is available for this holding.", true);
       return;
@@ -2135,10 +2208,14 @@
     }, "Manual override removed; scheduled quote restored.");
     if (success) {
       const updated = allHoldings().find((item) => item.key === holdingKey);
-      if (updated) {
+      if (updated && app.activeHoldingKey === holdingKey && $("holding-dialog").open) {
         renderHoldingDialog(updated);
       }
     }
+  }
+
+  async function usePublishedQuote() {
+    await restorePublishedQuote(app.activeHoldingKey);
   }
 
   function requestDeleteTransaction(id) {
@@ -2563,6 +2640,7 @@
     $("load-example-button").addEventListener("click", loadExamples);
     $("load-example-inline-button").addEventListener("click", loadExamples);
     $("remove-example-button").addEventListener("click", removeExamples);
+    $("reload-app-button").addEventListener("click", reloadLatestApp);
     $("refresh-quotes-button").addEventListener("click", () => {
       void refreshPublishedMarketData({ announce: true });
     });
@@ -2626,6 +2704,11 @@
     $("review-duplicate-button").addEventListener("click", reviewMatchingTransaction);
 
     $("holding-list").addEventListener("click", (event) => {
+      const publishedQuoteButton = event.target.closest("[data-use-published-quote]");
+      if (publishedQuoteButton) {
+        void restorePublishedQuote(publishedQuoteButton.dataset.usePublishedQuote);
+        return;
+      }
       const sortButton = event.target.closest("[data-holding-sort]");
       if (sortButton) {
         const key = sortButton.dataset.holdingSort;

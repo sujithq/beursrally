@@ -75,6 +75,8 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   materially changed snapshot.
 - While the app is open, it checks `quotes.json` every **5 minutes** by default. The interval can be
   changed to 5, 10, 30, or 60 minutes and is stored with the local preferences.
+- The app also checks [`app-version.json`](app-version.json). Long-open tabs show a non-destructive
+  update banner instead of continuing to run an older UI workflow after a Pages deployment.
 - **Check latest prices** re-fetches the published snapshot immediately. Browsers cannot securely
   dispatch a GitHub workflow or fetch Yahoo directly because that would expose credentials or violate
   CORS; the five-minute server job supplies the fresh data without a proxy or API key.
@@ -85,6 +87,8 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   previous quote only when one exists and labels it stale.
 - A locally saved manual quote always takes precedence. The holding dialog can return that instrument
   to the scheduled quote without touching transaction history.
+- When a scheduled quote is available behind a manual override, the holding row and detail panel show
+  the scheduled value and expose an explicit action to restore it.
 - The direct `file:` build cannot reliably fetch `quotes.json`; it remains fully usable with manual
   quotes.
 

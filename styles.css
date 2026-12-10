@@ -594,6 +594,30 @@
     color: #7d312f;
   }
 
+  .app-update-banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px clamp(24px, 4vw, 64px);
+    border-bottom: 1px solid #cfdce9;
+    background: #edf4fa;
+    color: #315b7d;
+    font-size: 0.76rem;
+  }
+
+  .app-update-banner > svg {
+    width: 18px;
+    height: 18px;
+    flex: 0 0 auto;
+    fill: none;
+    stroke: currentColor;
+  }
+
+  .app-update-banner p {
+    flex: 1;
+    line-height: 1.45;
+  }
+
   .data-quality-banner {
     display: grid;
     grid-template-columns: 22px minmax(0, 1fr);
@@ -1344,6 +1368,24 @@
   .data-quality-badge {
     background: var(--warning-soft);
     color: var(--warning);
+  }
+
+  .inline-quote-action {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font: inherit;
+    font-size: 0.64rem;
+    font-weight: 750;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .inline-quote-action:hover {
+    color: var(--positive);
   }
 
   .recent-empty,
