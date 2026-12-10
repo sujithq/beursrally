@@ -60,7 +60,10 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
 
 ## Scheduled quote feed
 
-- [`quote-sources.json`](quote-sources.json) maps the current ISIN holdings to market symbols.
+- Instrument identity, latest quotes, and daily history are runtime-managed in IndexedDB. The existing
+  static [`quotes.json`](quotes.json), [`market-history.json`](market-history.json), and
+  [`quote-sources.json`](quote-sources.json) are bootstrap/fallback snapshots for the original
+  portfolio; they are not required for a newly entered instrument.
 - [`scripts/update-quotes.mjs`](scripts/update-quotes.mjs) fetches best-effort latest regular-market
   prices from the keyless Yahoo Finance chart endpoint, converts USD prices to EUR, and writes
   [`quotes.json`](quotes.json). GBP pence/FX normalization is tested explicitly.
@@ -77,7 +80,8 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   changed to 5, 10, 30, or 60 minutes and is stored with the local preferences.
 - The app also checks [`app-version.json`](app-version.json). Long-open tabs show a non-destructive
   update banner instead of continuing to run an older UI workflow after a Pages deployment.
-- **Check latest prices** re-fetches the published snapshot immediately. Browsers cannot securely
+- **Check latest prices** refreshes the published snapshot and any configured runtime endpoint.
+  Browsers cannot securely
   dispatch a GitHub workflow or fetch Yahoo directly because that would expose credentials or violate
   CORS; the five-minute server job supplies the fresh data without a proxy or API key.
 - The browser keeps the latest and previous distinct published prices in IndexedDB. Holdings show a
@@ -85,16 +89,18 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
 - The app displays its local **last checked** time separately from the quote file's snapshot date.
 - Automatic quote timestamps and stale states are shown in the dashboard. A refresh failure keeps the
   previous quote only when one exists and labels it stale.
-- A locally saved manual quote always takes precedence. The holding dialog can return that instrument
-  to the scheduled quote without touching transaction history.
+- A locally saved manual quote always takes precedence. The holding dialog and row can return that
+  instrument to a runtime or scheduled quote without touching transaction history.
 - When a scheduled quote is available behind a manual override, the holding row and detail panel show
   the scheduled value and expose an explicit action to restore it.
 - The direct `file:` build cannot reliably fetch `quotes.json`; it remains fully usable with manual
   quotes.
 
 Provider: [Yahoo Finance](https://finance.yahoo.com/). This is a best-effort data convenience, not a
-real-time, guaranteed, or independently verified market-data service. If a new instrument is added,
-add its verified symbol to `quote-sources.json`; otherwise the holding remains manual-quote only.
+real-time, guaranteed, or independently verified market-data service. Adding an instrument does not
+require a source-file or workflow change: confirm a resolver candidate or enter its local manual
+mapping and optional quote. See [Runtime market provider](docs/RUNTIME_MARKET_PROVIDER.md) for the
+browser CORS boundary, optional endpoint contract, and privacy guarantees.
 
 ## Daily market history
 
@@ -107,6 +113,8 @@ add its verified symbol to `quote-sources.json`; otherwise the holding remains m
   22:30 UTC on weekdays and redeploys only when `market-history.json` materially changes.
 - USD historical prices are converted with the matching historical EUR/USD value; EUR listings stay
   in EUR. The chart filters the published series to the holding's first purchase date.
+- Runtime endpoint history is cached locally. A failed refresh retains last-known-good points and marks
+  them stale; the manual quote/transaction timeline remains available when no history exists.
 - Symbols without usable daily history keep the existing current-quote/transaction fallback. A
   provider change triggers a full backfill from the configured portfolio history start instead of
   blending incompatible price series.
@@ -115,6 +123,20 @@ add its verified symbol to `quote-sources.json`; otherwise the holding remains m
   manual entries are blocked for correction; imports preserve the original record and expose an Edit
   action. Pending future-dated records remain explicitly pending.
 
+## Runtime instrument catalog
+
+- Unknown instruments resolve first from the versioned local catalog, then from a configured optional
+  endpoint. Multiple ticker matches require an explicit exchange/security choice.
+- The transaction form stores a confirmed or manual mapping locally with company, ISIN, ticker,
+  exchange/market, quote currency, resolver source, confidence, ambiguity state, and timestamps.
+- No transaction quantity, price, fee, or amount is sent to a resolver. Endpoint URLs cannot contain
+  credentials or secret-bearing query parameters.
+- If automatic resolution fails, save the transaction with a manual mapping/quote or export a
+  sanitized unresolved request. The repository-local
+  [instrument-resolution skill](.github/skills/instrument-resolution/SKILL.md) can turn that
+  sanitized request into a reviewed catalog suggestion.
+- Backups include optional instrument-catalog and market-cache records. Old backups remain valid.
+
 ## Calculation model
 
 - Only `executed` transactions affect open holdings.
@@ -122,8 +144,9 @@ add its verified symbol to `quote-sources.json`; otherwise the holding remains m
   `fees`, `settlementCurrency`, and `feesCurrency` are EUR settlement values; both currency fields
   default to EUR during legacy import, so the supplied USD-market/EUR-settlement exports retain their
   original invested capital.
-- Holdings are grouped by ISIN and settlement currency. Published market prices are converted to EUR
-  before use, so USD quotes can be compared with EUR investment totals without mixing raw values.
+- Holdings are grouped by ISIN, or by ticker plus exchange when no ISIN exists, and settlement
+  currency. Published/runtime market prices are EUR-normalized before use, so market and broker
+  settlement currencies are not mixed.
 - Average buy price is gross purchase basis divided by remaining shares, excluding fees.
 - All-in break-even includes remaining proportional purchase fees.
 - A sell proportionally reduces remaining gross and fee basis. Its own sell fee reduces net proceeds
@@ -140,7 +163,7 @@ part of the trusted example set while normal user-entry duplicate checks remain 
 - `node --check logic.js`
 - `node --check storage.js`
 - `node --check app.js`
-- `node tests.js` — **22 focused tests passed**
+- `node tests.js` — **23 focused tests passed**
   - normalized exact fingerprints and edit exclusion
   - exact and near-duplicate boundaries
   - same-ISIN/company conflict detection
@@ -165,6 +188,8 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - missing-FX failure behavior
 - `node --test tests/dialog-layout.test.mjs` — responsive flex/scroll contract for the holding
   detail dialog at desktop and mobile viewport heights
+- `node --test tests/runtime-market.test.mjs` — runtime catalog, ambiguity, cache fallback, manual
+  quote precedence, endpoint privacy, URL validation, and sanitized exception export
 - `node scripts/update-quotes.mjs` — **13 prices published with 0 refresh errors**
 - Preview server responded successfully at `http://127.0.0.1:4180/`.
 - Playwright browser checks completed at desktop and 600px:

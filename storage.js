@@ -5,7 +5,11 @@
   const DB_VERSION = 1;
   const STORE_NAME = "snapshots";
   const SNAPSHOT_KEY = "portfolio";
+  const INSTRUMENT_CATALOG_KEY = "runtime-instrument-catalog";
+  const MARKET_CACHE_KEY = "runtime-market-cache";
   const LOCAL_KEY = "folio-local-portfolio:v1";
+  const LOCAL_INSTRUMENT_CATALOG_KEY = `${LOCAL_KEY}:instrument-catalog`;
+  const LOCAL_MARKET_CACHE_KEY = `${LOCAL_KEY}:market-cache`;
   const STORAGE_TIMEOUT_MS = 3000;
 
   class LocalPortfolioStorage {
@@ -53,6 +57,44 @@
         return;
       }
       throw new Error("Browser storage is unavailable. Export a JSON backup before closing the app.");
+    }
+
+    async loadRuntimeData() {
+      if (this.mode === "IndexedDB") {
+        const [instrumentCatalog, marketCache] = await Promise.all([
+          this.readAuxiliaryFromIndexedDb(INSTRUMENT_CATALOG_KEY),
+          this.readAuxiliaryFromIndexedDb(MARKET_CACHE_KEY),
+        ]);
+        return {
+          instrumentCatalog: instrumentCatalog || null,
+          marketCache: marketCache || null,
+        };
+      }
+      if (this.mode === "localStorage fallback") {
+        return {
+          instrumentCatalog: this.readAuxiliaryFromLocalStorage(
+            LOCAL_INSTRUMENT_CATALOG_KEY,
+          ),
+          marketCache: this.readAuxiliaryFromLocalStorage(LOCAL_MARKET_CACHE_KEY),
+        };
+      }
+      throw new Error("Browser storage is unavailable. Runtime instrument data cannot be loaded.");
+    }
+
+    async saveRuntimeData(instrumentCatalog, marketCache) {
+      if (this.mode === "IndexedDB") {
+        await this.writeAuxiliaryToIndexedDb([
+          [INSTRUMENT_CATALOG_KEY, instrumentCatalog],
+          [MARKET_CACHE_KEY, marketCache],
+        ]);
+        return;
+      }
+      if (this.mode === "localStorage fallback") {
+        this.writeAuxiliaryToLocalStorage(LOCAL_INSTRUMENT_CATALOG_KEY, instrumentCatalog);
+        this.writeAuxiliaryToLocalStorage(LOCAL_MARKET_CACHE_KEY, marketCache);
+        return;
+      }
+      throw new Error("Browser storage is unavailable. Runtime instrument data was not saved.");
     }
 
     openIndexedDb() {
@@ -141,6 +183,48 @@
           transaction.error || new Error("The IndexedDB save was aborted."),
         );
       });
+    }
+
+    readAuxiliaryFromIndexedDb(key) {
+      return new Promise((resolve, reject) => {
+        const request = this.database.transaction(STORE_NAME, "readonly").objectStore(
+          STORE_NAME,
+        ).get(key);
+        request.onsuccess = () => resolve(request.result || null);
+        request.onerror = () => reject(
+          request.error || new Error(`Runtime storage record ${key} could not be read.`),
+        );
+      });
+    }
+
+    writeAuxiliaryToIndexedDb(records) {
+      return new Promise((resolve, reject) => {
+        const transaction = this.database.transaction(STORE_NAME, "readwrite");
+        const store = transaction.objectStore(STORE_NAME);
+        for (const [key, value] of records) {
+          store.put(value, key);
+        }
+        transaction.oncomplete = () => resolve();
+        transaction.onerror = () => reject(
+          transaction.error || new Error("Runtime instrument data could not be saved."),
+        );
+        transaction.onabort = () => reject(
+          transaction.error || new Error("Runtime instrument data save was aborted."),
+        );
+      });
+    }
+
+    readAuxiliaryFromLocalStorage(key) {
+      const raw = root.localStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    }
+
+    writeAuxiliaryToLocalStorage(key, value) {
+      try {
+        root.localStorage.setItem(key, JSON.stringify(value));
+      } catch (error) {
+        throw new Error(`Runtime instrument data could not be cached locally: ${error.message}`);
+      }
     }
 
     readFromLocalStorage() {

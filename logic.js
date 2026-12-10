@@ -37,6 +37,10 @@
     return cleanText(value).toUpperCase().replace(/\s+/g, "");
   }
 
+  function normalizeExchange(value) {
+    return cleanText(value).toUpperCase().replace(/\s+/g, "");
+  }
+
   function resolveInstrument(candidate) {
     const isin = normalizeIsin(candidate && candidate.isin);
     const ticker = normalizeTicker(candidate && candidate.ticker);
@@ -82,7 +86,8 @@
     }
 
     const ticker = normalizeTicker(transaction && transaction.ticker);
-    return ticker ? `TICKER:${ticker}` : "";
+    const exchange = normalizeExchange(transaction && transaction.exchange);
+    return ticker ? `TICKER:${ticker}${exchange ? `@${exchange}` : ""}` : "";
   }
 
   function holdingKey(transaction) {
@@ -188,7 +193,14 @@
 
     const leftTicker = normalizeTicker(left.ticker);
     const rightTicker = normalizeTicker(right.ticker);
-    return Boolean(leftTicker && rightTicker && leftTicker === rightTicker);
+    const leftExchange = normalizeExchange(left.exchange);
+    const rightExchange = normalizeExchange(right.exchange);
+    return Boolean(
+      leftTicker &&
+      rightTicker &&
+      leftTicker === rightTicker &&
+      (!leftExchange || !rightExchange || leftExchange === rightExchange)
+    );
   }
 
   function normalizedCompanyName(value) {
@@ -383,6 +395,9 @@
         isin,
         ticker,
         executedAt: date,
+        exchange: normalizeExchange(transaction.exchange),
+        market: cleanText(transaction.market),
+        quoteSymbol: normalizeTicker(transaction.quoteSymbol),
         side,
         status,
         quantity,
@@ -506,6 +521,9 @@
         company: latest.company,
         ticker: latest.ticker,
         isin: latest.isin,
+        exchange: latest.exchange || "",
+        market: latest.market || "",
+        quoteSymbol: latest.quoteSymbol || latest.ticker || "",
         marketCurrency: latest.currency,
         currency: settlementCurrency(latest),
         shares: state.shares,
@@ -898,6 +916,7 @@
     normalizeCurrency,
     normalizeIsin,
     normalizeTicker,
+    normalizeExchange,
     settlementCurrency,
     feesCurrency,
     instrumentIdentifier,

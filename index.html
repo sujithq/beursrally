@@ -10,7 +10,7 @@
   >
   <title>Keystone Portfolio</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20261210-holding-dialog-scroll">
+  <link rel="stylesheet" href="styles.css?v=20261210-runtime-market">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true" width="0" height="0">
@@ -300,6 +300,34 @@
                       Check latest prices
                     </button>
                   </div>
+                  <details class="runtime-provider-settings" id="runtime-provider-settings">
+                    <summary>Runtime instrument data</summary>
+                    <p>
+                      New identifiers are resolved from the local catalog. If one is unknown, enter the
+                      mapping manually or configure a trusted zero-secret endpoint.
+                    </p>
+                    <label class="field" for="resolver-endpoint-url">
+                      <span>Optional resolver / market-data endpoint</span>
+                      <input
+                        id="resolver-endpoint-url"
+                        type="url"
+                        inputmode="url"
+                        placeholder="https://example.org/market-data"
+                        autocomplete="off"
+                      >
+                    </label>
+                    <div class="runtime-provider-actions">
+                      <button class="button button-secondary button-compact" type="button" id="save-resolver-endpoint">
+                        Save endpoint
+                      </button>
+                      <button class="text-button" type="button" id="clear-resolver-endpoint">
+                        Use local/manual only
+                      </button>
+                    </div>
+                    <small class="field-hint" id="resolver-endpoint-status">
+                      No endpoint configured. Manual quotes remain available.
+                    </small>
+                  </details>
                 </div>
               </div>
             </aside>
@@ -420,6 +448,12 @@
               <small class="field-error" data-error-for="isin"></small>
               <small class="field-error" data-error-for="identifier"></small>
             </label>
+            <label class="field">
+              <span>Exchange / market</span>
+              <input id="transaction-exchange" name="exchange" type="text" maxlength="80" autocomplete="off" placeholder="NYSE, XETRA, Euronext Brussels">
+              <small class="field-hint">Used to disambiguate the same ticker on different markets.</small>
+              <small class="field-error" data-error-for="exchange"></small>
+            </label>
           </div>
           <div
             class="instrument-resolution"
@@ -499,6 +533,12 @@
               <span>Fees (EUR)</span>
               <input id="transaction-fees" name="fees" type="number" inputmode="decimal" min="0" step="any" value="0" required>
               <small class="field-error" data-error-for="fees"></small>
+            </label>
+            <label class="field">
+              <span>Manual quote (EUR, optional)</span>
+              <input id="transaction-manual-quote" name="manualQuote" type="number" inputmode="decimal" min="0" step="any">
+              <small class="field-hint">Use only when an automatic quote is unavailable.</small>
+              <small class="field-error" data-error-for="manualQuote"></small>
             </label>
           </div>
           <div class="computed-total" aria-live="polite">
@@ -645,8 +685,9 @@
     <div class="noscript-warning">Keystone requires JavaScript to calculate and save your portfolio.</div>
   </noscript>
 
-  <script src="logic.js?v=20261210-holding-dialog-scroll"></script>
-  <script src="storage.js?v=20261210-holding-dialog-scroll"></script>
-  <script src="app.js?v=20261210-holding-dialog-scroll"></script>
+  <script src="logic.js?v=20261210-runtime-market"></script>
+  <script src="storage.js?v=20261210-runtime-market"></script>
+  <script src="market-runtime.js?v=20261210-runtime-market"></script>
+  <script src="app.js?v=20261210-runtime-market"></script>
 </body>
 </html>

@@ -35,6 +35,7 @@ jobs:
         run: |
           node --check logic.js
           node --check storage.js
+          node --check market-runtime.js
           node --check app.js
           node --check scripts/quote-utils.mjs
           node --check scripts/update-quotes.mjs
@@ -42,6 +43,7 @@ jobs:
           node tests.js
           node --test tests/quotes.test.mjs
           node --test tests/dialog-layout.test.mjs
+          node --test tests/runtime-market.test.mjs
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

@@ -1250,6 +1250,48 @@
     color: var(--warning);
   }
 
+  .runtime-provider-settings {
+    margin-top: 12px;
+    padding-top: 11px;
+    border-top: 1px solid var(--line);
+  }
+
+  .runtime-provider-settings summary {
+    color: var(--accent);
+    font-size: 0.7rem;
+    font-weight: 750;
+    cursor: pointer;
+  }
+
+  .runtime-provider-settings > p {
+    margin: 8px 0 10px;
+    color: var(--ink-soft);
+    font-size: 0.66rem;
+    line-height: 1.45;
+  }
+
+  .runtime-provider-settings .field > span {
+    color: var(--ink-soft);
+    font-size: 0.66rem;
+  }
+
+  .runtime-provider-settings input {
+    min-height: 34px;
+    font-size: 0.68rem;
+  }
+
+  .runtime-provider-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 9px;
+  }
+
+  .runtime-provider-settings .field-hint {
+    margin-top: 8px;
+  }
+
   .quote-value {
     display: flex !important;
     flex-wrap: wrap;
@@ -1717,6 +1759,38 @@
     border-color: #e5cf92;
     background: var(--warning-soft);
     color: var(--warning);
+  }
+
+  .instrument-resolution p {
+    margin-top: 4px;
+  }
+
+  .instrument-candidates {
+    display: grid;
+    gap: 8px;
+    margin: 10px 0;
+  }
+
+  .instrument-candidate {
+    display: grid;
+    gap: 3px;
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid rgba(111, 81, 25, 0.24);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.62);
+    color: var(--ink);
+    text-align: left;
+  }
+
+  .instrument-candidate:hover {
+    border-color: var(--accent);
+  }
+
+  .instrument-candidate span,
+  .instrument-candidate small {
+    color: var(--ink-soft);
+    font-size: 0.66rem;
   }
 
   .segmented-control {
@@ -2575,6 +2649,8 @@
 
     .holding-cell small {
       font-size: 0.72rem;
+      white-space: normal;
+      overflow-wrap: anywhere;
     }
 
     .holding-return {

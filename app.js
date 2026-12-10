@@ -2,16 +2,21 @@
   "use strict";
 
   const Logic = window.PortfolioLogic;
+  const RuntimeMarket = window.RuntimeMarketData;
   const STORAGE_VERSION = 1;
   const BACKUP_FORMAT = "keystone-portfolio-backup";
-  const APP_BUILD_VERSION = "20261210-holding-dialog-scroll";
-  const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+  const APP_BUILD_VERSION = "20261210-runtime-market";
+  const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
   const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
   const QUOTE_CHANGE_EPSILON = 1e-8;
   const HOLDING_SORT_KEYS = ["instrument", "shares", "average", "capital", "quote", "return"];
   let quoteRefreshTimer = null;
   let lastMarketHistoryFetch = 0;
+  let instrumentResolverTimer = null;
+  let instrumentResolverSequence = 0;
+  let instrumentResolverController = null;
+  let runtimePersistenceQueue = Promise.resolve();
 
   const app = {
     storage: new window.LocalPortfolioStorage(),
@@ -24,6 +29,7 @@
         quoteRefreshMinutes: DEFAULT_QUOTE_REFRESH_MINUTES,
         holdingSortKey: "capital",
         holdingSortDirection: "desc",
+        resolverEndpointUrl: "",
       },
       quoteHistory: {
         checkedAt: null,
@@ -45,6 +51,16 @@
     importPlan: null,
     highlightedTransactionId: null,
     storageMessage: "",
+    instrumentCatalog: [],
+    marketCache: {},
+    runtimeResolverState: {
+      status: "idle",
+      candidates: [],
+      selectedInstrumentId: "",
+      selectedMapping: null,
+      message: "",
+      error: "",
+    },
     publishedQuotes: {},
     marketHistory: {
       generatedAt: null,
@@ -217,13 +233,14 @@
   }
 
   function allHoldings() {
-    const effectiveQuotes = { ...app.publishedQuotes };
-    for (const [key, quote] of Object.entries(app.portfolio.quotes)) {
-      if (!effectiveQuotes[key] || quote.source === "user") {
-        effectiveQuotes[key] = quote;
-      }
-    }
-    return Logic.calculateHoldings(app.portfolio.transactions, effectiveQuotes);
+    const effectiveQuotes = RuntimeMarket.effectiveQuotes(
+      app.publishedQuotes,
+      app.portfolio.quotes,
+    );
+    return Logic.calculateHoldings(
+      applyRuntimeCatalogToTransactions(app.portfolio.transactions),
+      effectiveQuotes,
+    );
   }
 
   function transactionById(id) {
@@ -236,6 +253,9 @@
       company: Logic.cleanText(raw.company),
       ticker: Logic.normalizeTicker(raw.ticker),
       isin: Logic.normalizeIsin(raw.isin),
+      exchange: RuntimeMarket.cleanText(raw.exchange, 80),
+      market: RuntimeMarket.cleanText(raw.market, 80),
+      quoteSymbol: Logic.normalizeTicker(raw.quoteSymbol),
       executedAt: raw.executedAt,
       side: Logic.cleanText(raw.side).toLowerCase(),
       status: Logic.cleanText(raw.status).toLowerCase(),
@@ -345,6 +365,10 @@
         holdingSortDirection: ["asc", "desc"].includes(configuredSortDirection)
           ? configuredSortDirection
           : "desc",
+        resolverEndpointUrl: RuntimeMarket.cleanText(
+          raw.preferences && raw.preferences.resolverEndpointUrl,
+          2_000,
+        ),
       },
       quoteHistory: {
         checkedAt: Logic.canonicalDatetime(raw.quoteHistory && raw.quoteHistory.checkedAt) || null,
@@ -354,24 +378,487 @@
     };
   }
 
+  function runtimeCatalogEntries(payload) {
+    if (Array.isArray(payload)) {
+      return payload;
+    }
+    return Array.isArray(payload && payload.entries) ? payload.entries : [];
+  }
+
+  function runtimeMarketCacheFrom(payload) {
+    const entries = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload && payload.entries)
+        ? payload.entries
+        : [];
+    return RuntimeMarket.mergeMarketCache({}, entries);
+  }
+
+  function staticResolution(candidate) {
+    const resolved = Logic.resolveInstrument(candidate);
+    if (!resolved || resolved.conflict) {
+      return resolved ? {
+        status: "ambiguous",
+        entry: RuntimeMarket.normalizeCatalogEntry({
+          ...candidate,
+          instrumentId: Logic.instrumentIdentifier(candidate),
+          status: "ambiguous",
+          confidence: 0.5,
+          provider: "static-catalog",
+        }),
+        candidates: [],
+      } : { status: "unresolved", entry: null, candidates: [] };
+    }
+    return {
+      status: "resolved",
+      entry: RuntimeMarket.normalizeCatalogEntry({
+        instrumentId: Logic.instrumentIdentifier(resolved),
+        isin: resolved.isin,
+        ticker: resolved.ticker,
+        quoteSymbol: resolved.quoteSymbol,
+        company: resolved.company,
+        exchange: resolved.exchange || "",
+        market: resolved.market || "",
+        quoteCurrency: resolved.marketCurrency,
+        provider: "static-catalog",
+        status: "resolved",
+        confidence: 1,
+        runtimeManaged: false,
+      }),
+    };
+  }
+
+  function resolveInstrumentFromRuntime(candidate) {
+    const local = RuntimeMarket.resolveFromCatalog(app.instrumentCatalog, candidate);
+    if (local.status !== "unresolved") {
+      return local;
+    }
+    return staticResolution(candidate);
+  }
+
+  function applyInstrumentMapping(transaction, mapping) {
+    if (!mapping || !["resolved", "manual"].includes(mapping.status)) {
+      return { ...transaction };
+    }
+    return {
+      ...transaction,
+      company: mapping.company || transaction.company,
+      ticker: mapping.ticker || transaction.ticker,
+      isin: mapping.isin || transaction.isin,
+      exchange: mapping.exchange || transaction.exchange || "",
+      market: mapping.market || transaction.market || "",
+      quoteSymbol: mapping.quoteSymbol || transaction.quoteSymbol || mapping.ticker || "",
+      currency: mapping.quoteCurrency || transaction.currency,
+    };
+  }
+
+  function applyRuntimeCatalogToTransactions(transactions) {
+    return transactions.map((transaction) => {
+      const resolution = resolveInstrumentFromRuntime(transaction);
+      return applyInstrumentMapping(transaction, resolution.entry);
+    });
+  }
+
+  function remapQuotesForTransactions(quotes, beforeTransactions, afterTransactions) {
+    const output = { ...(quotes || {}) };
+    const afterById = new Map(
+      afterTransactions.map((transaction) => [transaction.id, transaction]),
+    );
+    for (const transaction of beforeTransactions) {
+      const mapped = afterById.get(transaction.id);
+      if (!mapped) {
+        continue;
+      }
+      const oldKey = Logic.holdingKey(transaction);
+      const nextKey = Logic.holdingKey(mapped);
+      if (oldKey !== nextKey && output[oldKey]) {
+        output[nextKey] = {
+          ...output[oldKey],
+          key: nextKey,
+          instrumentId: Logic.instrumentIdentifier(mapped),
+          isin: mapped.isin,
+          ticker: mapped.ticker,
+          exchange: mapped.exchange || "",
+          company: mapped.company,
+        };
+      }
+    }
+    return output;
+  }
+
+  function runtimePublishedQuotes() {
+    const quotes = {};
+    const cachedQuotes = RuntimeMarket.cacheQuotes(app.marketCache);
+    for (const [instrumentId, quote] of Object.entries(cachedQuotes)) {
+      const keys = holdingKeysForInstrumentId(instrumentId);
+      for (const key of keys) {
+        quotes[key] = {
+          ...quote,
+          instrumentKey: key,
+          key,
+          source: "published",
+          stale: quote.status === "stale",
+          runtime: true,
+          provider: quote.provider,
+        };
+      }
+    }
+    return quotes;
+  }
+
+  function holdingKeysForInstrumentId(instrumentId) {
+    const keys = applyRuntimeCatalogToTransactions(app.portfolio.transactions)
+      .filter((transaction) => (
+        resolveInstrumentFromRuntime(transaction).entry?.instrumentId === instrumentId
+      ))
+      .map((transaction) => Logic.holdingKey(transaction));
+    return [...new Set(keys.length ? keys : [`${instrumentId}::EUR`])];
+  }
+
+  function runtimeHistorySeries() {
+    const series = {};
+    const cachedHistories = RuntimeMarket.cacheHistories(app.marketCache);
+    for (const [instrumentId, history] of Object.entries(cachedHistories)) {
+      for (const key of holdingKeysForInstrumentId(instrumentId)) {
+        series[key] = {
+          symbol: history.instrumentId,
+          sourceCurrency: history.sourceCurrency,
+          currency: "EUR",
+          historyProvider: history.provider,
+          sourceUrl: null,
+          status: history.status,
+          points: history.points.map((point) => ({
+            date: point.date,
+            price: point.price,
+          })),
+          generatedAt: history.generatedAt,
+          lastDate: history.points.at(-1)?.date || null,
+        };
+      }
+    }
+    return series;
+  }
+
+  function mergePublishedQuotes(preferredQuotes) {
+    const runtime = runtimePublishedQuotes();
+    const merged = { ...(preferredQuotes || {}) };
+    const endpointConfigured = Boolean(
+      RuntimeMarket.validateEndpointUrl(
+        app.portfolio.preferences.resolverEndpointUrl,
+      ).url,
+    );
+    for (const [key, quote] of Object.entries(runtime)) {
+      if (!endpointConfigured) {
+        if (!merged[key]) {
+          merged[key] = quote;
+        }
+        continue;
+      }
+      if (!merged[key] || !quote.stale) {
+        merged[key] = quote;
+      }
+    }
+    return merged;
+  }
+
+  function mergeHistorySeries(preferredSeries) {
+    const runtime = runtimeHistorySeries();
+    const merged = { ...(preferredSeries || {}) };
+    const endpointConfigured = Boolean(
+      RuntimeMarket.validateEndpointUrl(
+        app.portfolio.preferences.resolverEndpointUrl,
+      ).url,
+    );
+    for (const [key, series] of Object.entries(runtime)) {
+      if (!endpointConfigured) {
+        if (!merged[key]) {
+          merged[key] = series;
+        }
+        continue;
+      }
+      if (!merged[key] || series.status !== "stale") {
+        merged[key] = series;
+      }
+    }
+    return merged;
+  }
+
+  function mergeRuntimeQuotesIntoPublished() {
+    const staticQuotes = Object.fromEntries(
+      Object.entries(app.publishedQuotes).filter(([, quote]) => !quote.runtime),
+    );
+    app.publishedQuotes = mergePublishedQuotes(staticQuotes);
+  }
+
+  function mergeRuntimeHistoriesIntoSeries() {
+    const staticSeries = Object.fromEntries(
+      Object.entries(app.marketHistory.series || {}).filter(
+        ([, series]) => series.historyProvider !== "runtime-endpoint",
+      ),
+    );
+    const generatedAt = Object.values(RuntimeMarket.cacheHistories(app.marketCache))
+      .map((history) => history.generatedAt)
+      .filter(Boolean)
+      .sort()
+      .at(-1) || app.marketHistory.generatedAt;
+    app.marketHistory = {
+      ...app.marketHistory,
+      generatedAt,
+      series: mergeHistorySeries(staticSeries),
+    };
+  }
+
+  function catalogEntriesInUse() {
+    const identifiers = new Set(
+      app.portfolio.transactions.map((transaction) => (
+        resolveInstrumentFromRuntime(transaction).entry?.instrumentId
+      )).filter(Boolean),
+    );
+    const endpointConfigured = RuntimeMarket.validateEndpointUrl(
+      app.portfolio.preferences.resolverEndpointUrl,
+    ).valid && Boolean(app.portfolio.preferences.resolverEndpointUrl);
+    return app.instrumentCatalog.filter((entry) => (
+      identifiers.has(entry.instrumentId) &&
+      (entry.runtimeManaged || endpointConfigured)
+    ));
+  }
+
+  async function refreshRuntimeInstrument(mapping, { render = true, persist = true } = {}) {
+    const endpoint = RuntimeMarket.validateEndpointUrl(
+      app.portfolio.preferences.resolverEndpointUrl,
+    );
+    if (!endpoint.valid || !endpoint.url) {
+      return false;
+    }
+    const instrument = {
+      instrumentId: mapping.instrumentId,
+      isin: mapping.isin,
+      ticker: mapping.ticker,
+      quoteSymbol: mapping.quoteSymbol || mapping.ticker,
+      company: mapping.company,
+      exchange: mapping.exchange,
+      market: mapping.market,
+      quoteCurrency: mapping.quoteCurrency,
+    };
+    const results = await Promise.allSettled([
+      RuntimeMarket.requestEndpoint(endpoint.url, "quote", instrument),
+      RuntimeMarket.requestEndpoint(endpoint.url, "history", instrument),
+    ]);
+    const successfulEntries = [];
+    const failures = [];
+    if (results[0].status === "fulfilled") {
+      const quote = {
+        ...results[0].value.quote,
+        instrumentId: mapping.instrumentId,
+        provider: results[0].value.quote.provider || "runtime-endpoint",
+      };
+      successfulEntries.push({
+        version: RuntimeMarket.MARKET_CACHE_VERSION,
+        instrumentId: mapping.instrumentId,
+        quote,
+        provider: quote.provider,
+        status: "ready",
+        checkedAt: new Date().toISOString(),
+        updatedAt: quote.updatedAt,
+      });
+    } else {
+      failures.push(results[0].reason?.message || "Runtime quote refresh failed.");
+    }
+    if (results[1].status === "fulfilled") {
+      const history = {
+        ...results[1].value.history,
+        instrumentId: mapping.instrumentId,
+        provider: results[1].value.history.provider || "runtime-endpoint",
+      };
+      successfulEntries.push({
+        version: RuntimeMarket.MARKET_CACHE_VERSION,
+        instrumentId: mapping.instrumentId,
+        history,
+        provider: history.provider,
+        status: "ready",
+        checkedAt: new Date().toISOString(),
+        updatedAt: history.updatedAt,
+      });
+    } else {
+      failures.push(results[1].reason?.message || "Runtime history refresh failed.");
+    }
+
+    if (successfulEntries.length) {
+      app.marketCache = RuntimeMarket.mergeMarketCache(
+        app.marketCache,
+        successfulEntries,
+      );
+    }
+    if (failures.length) {
+      app.marketCache = RuntimeMarket.markMarketCacheFailure(
+        app.marketCache,
+        mapping.instrumentId,
+        [...new Set(failures)].join(" "),
+        "runtime-endpoint",
+        new Date().toISOString(),
+      );
+    }
+    if (persist) {
+      await persistRuntimeMarketData();
+    }
+    mergeRuntimeQuotesIntoPublished();
+    mergeRuntimeHistoriesIntoSeries();
+    if (render) {
+      renderAll();
+    }
+    return successfulEntries.length > 0;
+  }
+
+  async function refreshRuntimeMarketData() {
+    const entries = catalogEntriesInUse();
+    if (!entries.length) {
+      return true;
+    }
+    const results = [];
+    const concurrency = 3;
+    for (let index = 0; index < entries.length; index += concurrency) {
+      const batch = entries.slice(index, index + concurrency).map(
+        (entry) => refreshRuntimeInstrument(entry, { render: false, persist: false }),
+      );
+      results.push(...await Promise.allSettled(batch));
+    }
+    await persistRuntimeMarketData();
+    mergeRuntimeQuotesIntoPublished();
+    mergeRuntimeHistoriesIntoSeries();
+    renderAll();
+    return results.some((result) => (
+      result.status === "fulfilled" && result.value
+    ));
+  }
+
+  async function persistRuntimeMarketData() {
+    const now = new Date().toISOString();
+    const instrumentCatalogPayload = {
+      version: RuntimeMarket.CATALOG_VERSION,
+      updatedAt: now,
+      entries: app.instrumentCatalog,
+    };
+    const marketCachePayload = {
+      version: RuntimeMarket.MARKET_CACHE_VERSION,
+      updatedAt: now,
+      entries: Object.values(app.marketCache),
+    };
+    try {
+      runtimePersistenceQueue = runtimePersistenceQueue
+        .catch(() => null)
+        .then(() => app.storage.saveRuntimeData(
+          instrumentCatalogPayload,
+          marketCachePayload,
+        ));
+      await runtimePersistenceQueue;
+      return true;
+    } catch (error) {
+      app.storageMessage = `Runtime instrument data could not be saved: ${error.message}`;
+      updateStorageUi("error");
+      return false;
+    }
+  }
+
+  function upsertRuntimeCatalogEntry(entry) {
+    const normalized = RuntimeMarket.normalizeCatalogEntry(entry);
+    if (!normalized) {
+      return null;
+    }
+    app.instrumentCatalog = RuntimeMarket.mergeCatalogEntries(
+      app.instrumentCatalog,
+      [normalized],
+    );
+    return app.instrumentCatalog.find(
+      (candidate) => candidate.key === normalized.key || RuntimeMarket.resolveFromCatalog(
+        [candidate],
+        normalized,
+      ).status === "resolved",
+    ) || normalized;
+  }
+
   async function initializeStorage() {
     try {
       const loaded = await app.storage.init();
       app.portfolio = normalizeLoadedPortfolio(loaded);
+      let runtime = {};
+      try {
+        runtime = await app.storage.loadRuntimeData();
+      } catch (error) {
+        console.warn("Runtime market cache could not be loaded:", error.message);
+      }
+      app.instrumentCatalog = RuntimeMarket.normalizeCatalog(
+        runtimeCatalogEntries(runtime.instrumentCatalog),
+      );
+      app.marketCache = runtimeMarketCacheFrom(runtime.marketCache);
+      const seededCatalog = RuntimeMarket.seedCatalogFromStatic(
+        { quotes: Object.values(app.portfolio.quoteHistory.quotes) },
+        null,
+        null,
+      );
+      app.instrumentCatalog = RuntimeMarket.mergeCatalogEntries(
+        app.instrumentCatalog,
+        seededCatalog,
+      );
+      const migratedMappings = app.portfolio.transactions
+        .filter((transaction) => (
+          resolveInstrumentFromRuntime(transaction).status === "unresolved"
+        ))
+        .map((transaction) => RuntimeMarket.mappingFromTransaction(transaction, {
+          source: "transaction-metadata",
+          status: "manual",
+          confidence: 0.5,
+          updatedAt: transaction.updatedAt,
+        }))
+        .filter(Boolean);
+      app.instrumentCatalog = RuntimeMarket.mergeCatalogEntries(
+        app.instrumentCatalog,
+        migratedMappings,
+      );
+      await persistRuntimeMarketData();
+      const loadedTransactions = app.portfolio.transactions;
+      const mappedTransactions = applyRuntimeCatalogToTransactions(loadedTransactions);
+      const mappedQuotes = remapQuotesForTransactions(
+        app.portfolio.quotes,
+        loadedTransactions,
+        mappedTransactions,
+      );
+      const mappedQuoteHistory = remapQuotesForTransactions(
+        app.portfolio.quoteHistory.quotes,
+        loadedTransactions,
+        mappedTransactions,
+      );
+      app.portfolio = {
+        ...app.portfolio,
+        transactions: mappedTransactions,
+        quotes: mappedQuotes,
+        quoteHistory: {
+          ...app.portfolio.quoteHistory,
+          quotes: mappedQuoteHistory,
+        },
+      };
+      app.publishedQuotes = mergePublishedQuotes(
+        Object.fromEntries(
+          Object.values(app.portfolio.quoteHistory.quotes).map((quote) => [
+            quote.key,
+            { ...quote, source: "published" },
+          ]),
+        ),
+      );
+      app.marketHistory = {
+        generatedAt: Object.values(RuntimeMarket.cacheHistories(app.marketCache))
+          .map((history) => history.generatedAt)
+          .filter(Boolean)
+          .sort()
+          .at(-1) || null,
+        series: mergeHistorySeries({}),
+        errors: [],
+        status: "cached",
+      };
       app.selectedCurrency = app.portfolio.preferences.dashboardCurrency || "EUR";
       app.holdingSort = {
         key: app.portfolio.preferences.holdingSortKey,
         direction: app.portfolio.preferences.holdingSortDirection,
       };
-      app.publishedQuotes = Object.fromEntries(
-        Object.values(app.portfolio.quoteHistory.quotes).map((quote) => [
-          quote.key,
-          {
-            ...quote,
-            source: "published",
-          },
-        ]),
-      );
       if (Object.keys(app.publishedQuotes).length) {
         app.quoteFeed = {
           ...app.quoteFeed,
@@ -383,7 +870,7 @@
           message: "",
         };
       }
-      app.storageMessage = app.storage.warning;
+      app.storageMessage = app.storageMessage || app.storage.warning;
       updateStorageUi("ready");
     } catch (error) {
       app.storageMessage = error.message;
@@ -469,6 +956,7 @@
   }
 
   function updateQuoteFeedUi() {
+    updateRuntimeProviderUi();
     const status = $("quote-feed-status");
     const button = $("refresh-quotes-button");
     const note = $("quote-feed-note");
@@ -547,20 +1035,49 @@
       }
       const checkedAt = Logic.canonicalDatetime(payload.checkedAt) || new Date().toISOString();
       const previousCheckedAt = app.quoteFeed.checkedAt;
-      const quotes = {};
+      const staticQuotes = {};
       for (const raw of payload.quotes) {
         const quote = normalizePublishedQuote(raw, checkedAt);
         if (quote) {
-          quotes[quote.key] = quote;
+          staticQuotes[quote.key] = quote;
         }
       }
+      const seededCatalog = RuntimeMarket.seedCatalogFromStatic(payload, null, null);
+      app.instrumentCatalog = RuntimeMarket.mergeCatalogEntries(
+        app.instrumentCatalog,
+        seededCatalog,
+      );
+      const cacheEntries = Object.values(staticQuotes).map((quote) => ({
+        version: RuntimeMarket.MARKET_CACHE_VERSION,
+        instrumentId: quote.key.split("::")[0],
+        quote: {
+          price: quote.price,
+          currency: quote.currency,
+          sourcePrice: quote.sourcePrice,
+          sourceCurrency: quote.sourceCurrency,
+          asOf: quote.asOf,
+          provider: quote.provider || "static-snapshot",
+          status: quote.stale ? "stale" : "ready",
+          error: quote.error || "",
+          updatedAt: quote.updatedAt || checkedAt,
+        },
+        provider: quote.provider || "static-snapshot",
+        status: quote.stale ? "unavailable" : "ready",
+        checkedAt,
+        updatedAt: quote.updatedAt || checkedAt,
+      }));
+      app.marketCache = RuntimeMarket.mergeMarketCache(app.marketCache, cacheEntries);
+      const quotes = mergePublishedQuotes(staticQuotes);
       if (!Object.keys(quotes).length) {
         throw new Error("Quote feed contained no valid prices.");
       }
 
       app.publishedQuotes = quotes;
       const quoteHistory = buildQuoteHistory(quotes, checkedAt);
-      const historySaved = await persistQuoteHistory(quoteHistory);
+      const [historySaved] = await Promise.all([
+        persistQuoteHistory(quoteHistory),
+        persistRuntimeMarketData(),
+      ]);
       app.quoteFeed = {
         status: payload.status === "partial" ? "partial" : "ready",
         checkedAt,
@@ -599,6 +1116,16 @@
       return true;
     } catch (error) {
       const hadPublishedQuotes = Object.keys(app.publishedQuotes).length > 0;
+      app.publishedQuotes = Object.fromEntries(
+        Object.entries(app.publishedQuotes).map(([key, quote]) => [
+          key,
+          {
+            ...quote,
+            stale: true,
+            error: error.message,
+          },
+        ]),
+      );
       app.quoteFeed = {
         ...app.quoteFeed,
         status: "unavailable",
@@ -607,7 +1134,7 @@
           ? `Refresh failed; showing the last loaded prices. ${error.message}`
           : "Published prices are unavailable right now. Manual quotes still work.",
       };
-      updateQuoteFeedUi();
+      renderAll();
       if (announce) {
         showToast(error.message, true);
       }
@@ -640,9 +1167,38 @@
       if (!payload.series || typeof payload.series !== "object") {
         throw new Error("Market history has an invalid shape.");
       }
+      const seededCatalog = RuntimeMarket.seedCatalogFromStatic(null, payload, null);
+      app.instrumentCatalog = RuntimeMarket.mergeCatalogEntries(
+        app.instrumentCatalog,
+        seededCatalog,
+      );
+      const cacheEntries = Object.entries(payload.series).filter(
+        ([key]) => !key.startsWith("FX:"),
+      ).map(([instrumentKey, row]) => ({
+        version: RuntimeMarket.MARKET_CACHE_VERSION,
+        instrumentId: instrumentKey.split("::")[0],
+        history: {
+          instrumentId: instrumentKey.split("::")[0],
+          points: Array.isArray(row.points) ? row.points : [],
+          provider: row.historyProvider || "static-snapshot",
+          sourceCurrency: row.sourceCurrency,
+          status: row.status === "stale" ? "stale" : "ready",
+          error: row.error || "",
+          generatedAt: payload.generatedAt,
+          updatedAt: payload.generatedAt,
+        },
+        provider: row.historyProvider || "static-snapshot",
+        status: row.status === "stale" ? "unavailable" : "ready",
+        error: row.error || "",
+        checkedAt: payload.generatedAt,
+        updatedAt: payload.generatedAt,
+      }));
+      app.marketCache = RuntimeMarket.mergeMarketCache(app.marketCache, cacheEntries);
+      const series = mergeHistorySeries(payload.series);
+      await persistRuntimeMarketData();
       app.marketHistory = {
         generatedAt: payload.generatedAt || null,
-        series: payload.series,
+        series,
         errors: Array.isArray(payload.errors) ? payload.errors : [],
         status: payload.status || "complete",
       };
@@ -658,7 +1214,30 @@
       return true;
     } catch (error) {
       app.marketHistory.status = "unavailable";
+      app.marketHistory.errors = [{
+        instrumentKey: "ALL",
+        message: error.message,
+      }];
+      app.marketHistory.series = Object.fromEntries(
+        Object.entries(app.marketHistory.series || {}).map(([key, series]) => [
+          key,
+          {
+            ...series,
+            status: "stale",
+            error: error.message,
+          },
+        ]),
+      );
       console.warn("Market history unavailable:", error.message);
+      if (app.currentView === "dashboard") {
+        renderDashboard();
+      }
+      if (app.activeHoldingKey && $("holding-dialog").open) {
+        const holding = allHoldings().find((item) => item.key === app.activeHoldingKey);
+        if (holding) {
+          renderHoldingDialog(holding);
+        }
+      }
       return false;
     }
   }
@@ -667,8 +1246,12 @@
     const [quoteResult] = await Promise.all([
       refreshPublishedQuotes({ announce }),
       refreshMarketHistory({ force: true }),
+      refreshRuntimeMarketData(),
       checkForAppUpdate(),
     ]);
+    mergeRuntimeQuotesIntoPublished();
+    mergeRuntimeHistoriesIntoSeries();
+    renderAll();
     return quoteResult;
   }
 
@@ -727,9 +1310,17 @@
       return;
     }
     quoteRefreshTimer = window.setInterval(() => {
-      void refreshPublishedQuotes();
-      void refreshMarketHistory();
-      void checkForAppUpdate();
+      void (async () => {
+        await Promise.all([
+          refreshPublishedQuotes(),
+          refreshMarketHistory(),
+          refreshRuntimeMarketData(),
+          checkForAppUpdate(),
+        ]);
+        mergeRuntimeQuotesIntoPublished();
+        mergeRuntimeHistoriesIntoSeries();
+        renderAll();
+      })();
     }, minutes * 60 * 1000);
   }
 
@@ -1008,7 +1599,10 @@
         futureCount === 1 ? "transaction is" : "transactions are"
       } excluded until its execution time.`
       : "";
-    const note = `Portfolio positions are rebuilt from executed transactions by date; holdings enter only after their purchase date. Latest market coverage: ${coverage}.${futureNote} ${
+    const historyFailureNote = app.marketHistory.status === "unavailable"
+      ? " The latest history refresh failed; last-known-good cached points are shown."
+      : "";
+    const note = `Portfolio positions are rebuilt from executed transactions by date; holdings enter only after their purchase date. Latest market coverage: ${coverage}.${futureNote}${historyFailureNote} ${
       app.marketHistory.generatedAt
         ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
         : ""
@@ -1197,10 +1791,16 @@
           holding.currency,
         )}`;
       const quoteDate = holding.quote && (holding.quote.asOf || holding.quote.updatedAt);
+      const runtimeFailure = app.marketCache[holding.instrumentId]?.status === "unavailable";
       const quoteSubtext = !holding.quote
-        ? "Set quote"
+        ? runtimeFailure
+          ? "Auto unavailable · manual quote required"
+          : "Set quote"
         : holding.quote.source === "published"
-          ? `${holding.quote.stale ? "Auto stale" : "Auto"} · ${formatDate(quoteDate)}`
+          ? `${holding.quote.stale ? "Auto stale" : "Auto"} · ${[
+            holding.quote.provider,
+            formatDate(quoteDate),
+          ].filter(Boolean).join(" · ")}`
           : `Manual · ${formatDate(quoteDate)}`;
       const manualQuote = app.portfolio.quotes[holding.key];
       const publishedQuote = app.publishedQuotes[holding.key];
@@ -1221,7 +1821,11 @@
             )}</span>
             <span>
               <strong title="${escapeHtml(holding.company)}">${escapeHtml(holding.company)}</strong>
-              <small>${escapeHtml(holding.ticker || holding.isin)} · ${escapeHtml(marketLabel)}</small>
+              <small>${escapeHtml([
+                holding.ticker || holding.isin,
+                holding.exchange,
+                marketLabel,
+              ].filter(Boolean).join(" · "))}</small>
             </span>
           </div>
           <div class="holding-cell" data-label="Shares">
@@ -1356,7 +1960,10 @@
                 <span class="transaction-title">
                   <span>
                     <strong>${escapeHtml(transaction.company)}</strong>
-                    <small>${escapeHtml(transaction.ticker || transaction.isin)}</small>
+                    <small>${escapeHtml([
+                      transaction.ticker || transaction.isin,
+                      transaction.exchange,
+                    ].filter(Boolean).join(" · "))}</small>
                   </span>
                 </span>
               </div>
@@ -1447,7 +2054,8 @@
                     transaction.company,
                   )}</strong>
                   <small>${escapeHtml(
-                    [transaction.ticker, transaction.isin].filter(Boolean).join(" · "),
+                    [transaction.ticker, transaction.isin, transaction.exchange]
+                      .filter(Boolean).join(" · "),
                   )}</small>
                   <span class="transaction-meta">
                     <span class="side-badge side-${escapeHtml(transaction.side)}">${capitalize(
@@ -1600,8 +2208,28 @@
   function openTransactionDialog(transactionId = null) {
     app.editingTransactionId = transactionId;
     app.pendingTransaction = null;
+    if (instrumentResolverTimer !== null) {
+      window.clearTimeout(instrumentResolverTimer);
+      instrumentResolverTimer = null;
+    }
+    if (instrumentResolverController !== null) {
+      instrumentResolverController.abort();
+      instrumentResolverController = null;
+    }
+    instrumentResolverSequence += 1;
+    app.runtimeResolverState = {
+      status: "idle",
+      candidates: [],
+      selectedInstrumentId: "",
+      selectedMapping: null,
+      message: "",
+      error: "",
+    };
     clearTransactionErrors();
-    const existing = transactionId ? transactionById(transactionId) : null;
+    const stored = transactionId ? transactionById(transactionId) : null;
+    const existing = stored
+      ? applyRuntimeCatalogToTransactions([stored])[0]
+      : null;
     const form = $("transaction-form");
     form.reset();
     $("transaction-dialog-eyebrow").textContent = existing ? "Edit entry" : "New entry";
@@ -1615,6 +2243,7 @@
     form.elements.company.value = existing ? existing.company : "";
     form.elements.ticker.value = existing ? existing.ticker : "";
     form.elements.isin.value = existing ? existing.isin : "";
+    form.elements.exchange.value = existing ? existing.exchange || "" : "";
     form.elements.executedAt.value = toDateTimeLocalValue(
       existing ? existing.executedAt : new Date(),
     );
@@ -1629,6 +2258,12 @@
     }
     currencySelect.value = transactionCurrency;
     form.elements.fees.value = existing ? existing.fees : "0";
+    const existingQuote = existing
+      ? app.portfolio.quotes[Logic.holdingKey(existing)]
+      : null;
+    form.elements.manualQuote.value = existingQuote?.source === "user"
+      ? String(existingQuote.price)
+      : "";
     updateComputedTotal();
     updateInstrumentResolution();
     if (!$("transaction-dialog").open) {
@@ -1647,12 +2282,14 @@
       company: form.elements.company.value,
       ticker: form.elements.ticker.value,
       isin: form.elements.isin.value,
+      exchange: form.elements.exchange.value,
       executedAt: form.elements.executedAt.value,
       side: form.elements.side.value,
       status: form.elements.status.value,
       quantity: form.elements.quantity.value,
       unitPrice: form.elements.unitPrice.value,
       fees: form.elements.fees.value,
+      manualQuote: form.elements.manualQuote.value,
       currency: form.elements.currency.value,
       settlementCurrency: "EUR",
       feesCurrency: "EUR",
@@ -1683,59 +2320,561 @@
     }
   }
 
-  function updateInstrumentResolution({ apply = false } = {}) {
-    const panel = $("transaction-instrument-resolution");
+  function formInstrumentIdentifiers() {
     const form = $("transaction-form");
-    const resolution = Logic.resolveInstrument({
-      isin: form.elements.isin.value,
+    return {
+      company: form.elements.company.value,
       ticker: form.elements.ticker.value,
-    });
-    if (!resolution) {
+      isin: form.elements.isin.value,
+      exchange: form.elements.exchange.value,
+      quoteCurrency: form.elements.currency.value,
+    };
+  }
+
+  function applyResolvedInstrument(entry) {
+    if (!entry) {
+      return;
+    }
+    const form = $("transaction-form");
+    form.elements.company.value = entry.company || form.elements.company.value;
+    form.elements.ticker.value = entry.ticker || form.elements.ticker.value;
+    form.elements.isin.value = entry.isin || form.elements.isin.value;
+    form.elements.exchange.value = entry.exchange || form.elements.exchange.value;
+    if (entry.quoteCurrency) {
+      form.elements.currency.value = entry.quoteCurrency;
+    }
+    app.runtimeResolverState.selectedInstrumentId = entry.instrumentId;
+    updateComputedTotal();
+  }
+
+  function renderInstrumentResolutionState() {
+    const panel = $("transaction-instrument-resolution");
+    const state = app.runtimeResolverState;
+    if (state.status === "idle") {
       panel.hidden = true;
-      panel.textContent = "";
+      panel.replaceChildren();
       panel.classList.remove("is-warning");
       return;
     }
 
-    if (apply && !resolution.conflict) {
-      form.elements.company.value = resolution.company;
-      form.elements.ticker.value = resolution.ticker;
-      form.elements.isin.value = resolution.isin;
-      form.elements.currency.value = resolution.marketCurrency;
-      updateComputedTotal();
+    panel.hidden = false;
+    panel.classList.toggle(
+      "is-warning",
+      ["ambiguous", "unresolved", "candidate", "error"].includes(state.status),
+    );
+
+    if (state.status === "resolved") {
+      panel.innerHTML = `
+        <strong>Instrument resolved</strong>
+        <p>${escapeHtml(state.message)}</p>
+        ${state.allowExport ? `
+          <button class="text-button" type="button" data-export-unresolved-instrument>
+            Export for expert review
+          </button>
+        ` : ""}
+      `;
+      return;
+    }
+    if (state.status === "resolving") {
+      panel.innerHTML = "<strong>Checking instrument identity…</strong>";
+      return;
+    }
+    if (["candidate", "ambiguous"].includes(state.status)) {
+      panel.innerHTML = `
+        <strong>${state.status === "ambiguous" ? "Choose the exact security" : "One market match found"}</strong>
+        <p>Nothing is saved until you confirm the matching security.</p>
+        <div class="instrument-candidates">
+          ${state.candidates.map((candidate, index) => `
+            <button
+              class="instrument-candidate"
+              type="button"
+              data-select-instrument-candidate="${index}"
+            >
+              <strong>${escapeHtml(candidate.company || candidate.ticker || candidate.isin)}</strong>
+              <span>${escapeHtml([
+                candidate.ticker,
+                candidate.isin,
+                candidate.exchange || candidate.market,
+                candidate.quoteCurrency,
+              ].filter(Boolean).join(" · "))}</span>
+              <small>${escapeHtml(candidate.provider || "Runtime resolver")}${
+                Number.isFinite(candidate.confidence)
+                  ? ` · ${formatNumber(candidate.confidence * 100, 0)}% match`
+                  : ""
+              }</small>
+            </button>
+          `).join("")}
+        </div>
+        <button class="text-button" type="button" data-export-unresolved-instrument>
+          Export unresolved request
+        </button>
+      `;
+      return;
     }
 
-    const selectedCurrency = Logic.normalizeCurrency(form.elements.currency.value);
-    const mismatch = selectedCurrency && selectedCurrency !== resolution.marketCurrency;
-    panel.hidden = false;
-    panel.classList.toggle("is-warning", Boolean(resolution.conflict || mismatch));
-    if (resolution.conflict) {
-      panel.textContent = "The entered ticker and ISIN identify different instruments. Correct one identifier before saving.";
+    panel.innerHTML = `
+      <strong>No automatic instrument match yet</strong>
+      <p>${escapeHtml(
+        state.message ||
+        "Confirm the company, ticker, exchange/market, and quote currency manually. Saving this transaction stores the mapping locally.",
+      )}</p>
+      ${state.error ? `<small class="field-error">${escapeHtml(state.error)}</small>` : ""}
+      <button class="text-button" type="button" data-export-unresolved-instrument>
+        Export unresolved request
+      </button>
+    `;
+  }
+
+  function scheduleRuntimeInstrumentResolution() {
+    if (instrumentResolverTimer !== null) {
+      window.clearTimeout(instrumentResolverTimer);
+    }
+    if (instrumentResolverController !== null) {
+      instrumentResolverController.abort();
+      instrumentResolverController = null;
+    }
+    const endpoint = RuntimeMarket.validateEndpointUrl(
+      app.portfolio.preferences.resolverEndpointUrl,
+    );
+    if (!endpoint.valid || !endpoint.url) {
       return;
     }
-    if (mismatch) {
-      panel.textContent = `${resolution.company} is quoted in ${resolution.marketCurrency}, not ${selectedCurrency}. Choose ${resolution.marketCurrency}; the broker's EUR unit cost and fees stay unchanged.`;
+    const identifiers = formInstrumentIdentifiers();
+    if (
+      RuntimeMarket.normalizeIsin(identifiers.isin).length < 6 &&
+      RuntimeMarket.normalizeTicker(identifiers.ticker).length < 2
+    ) {
       return;
     }
-    panel.textContent = `Resolved as ${resolution.company} · ${resolution.ticker} · ${resolution.isin} · ${resolution.marketCurrency} market quote.`;
+    const sequence = instrumentResolverSequence + 1;
+    instrumentResolverSequence = sequence;
+    app.runtimeResolverState = {
+      ...app.runtimeResolverState,
+      status: "resolving",
+      message: "",
+      error: "",
+    };
+    renderInstrumentResolutionState();
+    instrumentResolverTimer = window.setTimeout(async () => {
+      const controller = new AbortController();
+      instrumentResolverController = controller;
+      try {
+        const result = await RuntimeMarket.requestEndpoint(
+          endpoint.url,
+          "resolve",
+          identifiers,
+          {},
+          { controller },
+        );
+        if (sequence !== instrumentResolverSequence) {
+          return;
+        }
+        const lookupEntry = RuntimeMarket.normalizeCatalogEntry({
+          ...identifiers,
+          key: RuntimeMarket.canonicalInstrumentId(identifiers),
+          instrumentId: RuntimeMarket.canonicalInstrumentId(identifiers),
+          provider: result.provider,
+          status: result.candidates.length === 1
+            ? "candidate"
+            : result.candidates.length > 1
+              ? "ambiguous"
+              : "unresolved",
+          confidence: result.candidates[0]?.confidence || 0,
+          candidates: result.candidates,
+          ambiguityReason: result.candidates.length > 1
+            ? "The resolver returned multiple securities; select the exact match."
+            : result.message,
+          runtimeManaged: true,
+          updatedAt: new Date().toISOString(),
+        });
+        if (
+          lookupEntry &&
+          resolveInstrumentFromRuntime(identifiers).status === "unresolved"
+        ) {
+          upsertRuntimeCatalogEntry(lookupEntry);
+          await persistRuntimeMarketData();
+        }
+        app.runtimeResolverState = {
+          status: result.candidates.length === 1
+            ? "candidate"
+            : result.candidates.length > 1
+              ? "ambiguous"
+              : "unresolved",
+          candidates: result.candidates,
+          selectedInstrumentId: "",
+          message: result.candidates.length
+            ? ""
+            : result.message || "The endpoint returned no instrument matches.",
+          error: "",
+        };
+        renderInstrumentResolutionState();
+      } catch (error) {
+        if (sequence !== instrumentResolverSequence) {
+          return;
+        }
+        const lookupEntry = RuntimeMarket.normalizeCatalogEntry({
+          ...identifiers,
+          key: RuntimeMarket.canonicalInstrumentId(identifiers),
+          instrumentId: RuntimeMarket.canonicalInstrumentId(identifiers),
+          provider: "runtime-endpoint",
+          status: "unresolved",
+          confidence: 0,
+          ambiguityReason: error.message,
+          runtimeManaged: true,
+          updatedAt: new Date().toISOString(),
+        });
+        if (
+          lookupEntry &&
+          resolveInstrumentFromRuntime(identifiers).status === "unresolved"
+        ) {
+          upsertRuntimeCatalogEntry(lookupEntry);
+          await persistRuntimeMarketData();
+        }
+        app.runtimeResolverState = {
+          status: "unresolved",
+          candidates: [],
+          selectedInstrumentId: "",
+          message: "Automatic resolution is unavailable. Confirm a manual mapping below and continue.",
+          error: error.message,
+        };
+        renderInstrumentResolutionState();
+      } finally {
+        if (instrumentResolverController === controller) {
+          instrumentResolverController = null;
+        }
+      }
+    }, 450);
+  }
+
+  function updateInstrumentResolution({ apply = false, requestRemote = true } = {}) {
+    const candidate = formInstrumentIdentifiers();
+    if (
+      !RuntimeMarket.normalizeIsin(candidate.isin) &&
+      !RuntimeMarket.normalizeTicker(candidate.ticker)
+    ) {
+      app.runtimeResolverState = {
+        status: "idle",
+        candidates: [],
+        selectedInstrumentId: "",
+        selectedMapping: null,
+        message: "",
+        error: "",
+      };
+      renderInstrumentResolutionState();
+      return;
+    }
+    if (
+      !apply &&
+      app.runtimeResolverState.status === "resolving"
+    ) {
+      renderInstrumentResolutionState();
+      return;
+    }
+    const selectedMapping = app.runtimeResolverState.selectedMapping;
+    const selectedStillMatches = selectedMapping && (
+      (candidate.isin && selectedMapping.isin === RuntimeMarket.normalizeIsin(candidate.isin)) ||
+      (candidate.ticker &&
+        selectedMapping.ticker === RuntimeMarket.normalizeTicker(candidate.ticker) &&
+        (!candidate.exchange || selectedMapping.exchange ===
+          RuntimeMarket.cleanText(candidate.exchange, 40).toUpperCase()))
+    );
+    const resolution = selectedStillMatches
+      ? { status: "resolved", entry: selectedMapping }
+      : resolveInstrumentFromRuntime(candidate);
+    if (resolution.status !== "unresolved") {
+      if (["candidate", "ambiguous"].includes(resolution.status)) {
+        app.runtimeResolverState = {
+          status: resolution.status,
+          candidates: resolution.candidates.length
+            ? resolution.candidates
+            : [resolution.entry].filter(Boolean),
+          selectedInstrumentId: "",
+          message: "",
+          error: resolution.entry?.ambiguityReason || "",
+        };
+      } else {
+        if (apply) {
+          applyResolvedInstrument(resolution.entry);
+        }
+        const selectedCurrency = Logic.normalizeCurrency(
+          $("transaction-currency").value,
+        );
+        const expectedCurrency = resolution.entry?.quoteCurrency || "";
+        const mismatch = Boolean(
+          selectedCurrency &&
+          expectedCurrency &&
+          selectedCurrency !== expectedCurrency
+        );
+        app.runtimeResolverState = {
+          status: mismatch ? "unresolved" : "resolved",
+          candidates: [],
+          selectedInstrumentId: resolution.entry?.instrumentId || "",
+          selectedMapping: resolution.entry || null,
+          allowExport: ["manual", "transaction-metadata"].includes(
+            resolution.entry?.provider,
+          ),
+          message: mismatch
+            ? `${resolution.entry.company} is quoted in ${expectedCurrency}; choose ${expectedCurrency}.`
+            : `Resolved as ${resolution.entry.company || resolution.entry.ticker} · ${
+              resolution.entry.ticker || resolution.entry.isin
+            } · ${resolution.entry.isin} · ${resolution.entry.quoteCurrency} market quote. Source: ${
+              resolution.entry.provider
+            }.`,
+          error: "",
+        };
+      }
+      renderInstrumentResolutionState();
+      if (
+        apply &&
+        ["manual", "transaction-metadata"].includes(resolution.entry?.provider) &&
+        RuntimeMarket.validateEndpointUrl(
+          app.portfolio.preferences.resolverEndpointUrl,
+        ).url
+      ) {
+        scheduleRuntimeInstrumentResolution();
+      }
+      return;
+    }
+
+    instrumentResolverSequence += 1;
+    app.runtimeResolverState = {
+      status: "unresolved",
+      candidates: [],
+      selectedInstrumentId: "",
+      message: RuntimeMarket.validateEndpointUrl(
+        app.portfolio.preferences.resolverEndpointUrl,
+      ).url
+        ? "No exact local match. The configured resolver will check for candidates."
+        : "No exact local match. Confirm the company, ticker, exchange/market, and quote currency; the transaction can still be saved and priced manually.",
+      error: "",
+    };
+    renderInstrumentResolutionState();
+    if (apply && requestRemote) {
+      scheduleRuntimeInstrumentResolution();
+    }
+  }
+
+  function selectInstrumentCandidate(index) {
+    const candidate = app.runtimeResolverState.candidates[Number(index)];
+    const mapping = RuntimeMarket.normalizeCatalogEntry({
+      ...candidate,
+      provider: candidate?.provider || "runtime-endpoint",
+      status: "resolved",
+      confidence: candidate?.confidence ?? 1,
+      runtimeManaged: true,
+      confirmedByUser: true,
+      resolvedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+    if (!mapping) {
+      return;
+    }
+    applyResolvedInstrument(mapping);
+    app.runtimeResolverState = {
+      status: "resolved",
+      candidates: [],
+      selectedInstrumentId: mapping.instrumentId,
+      selectedMapping: mapping,
+      message: `Selected ${mapping.company || mapping.ticker} · ${
+        mapping.exchange || mapping.market || mapping.ticker
+      } · ${mapping.quoteCurrency}. This mapping will be saved locally with the transaction.`,
+      error: "",
+    };
+    renderInstrumentResolutionState();
+  }
+
+  function exportUnresolvedInstrumentRequest() {
+    const form = formInstrumentIdentifiers();
+    const endpoint = RuntimeMarket.validateEndpointUrl(
+      app.portfolio.preferences.resolverEndpointUrl,
+    );
+    const request = RuntimeMarket.buildUnresolvedRequest({
+      ...form,
+      candidates: app.runtimeResolverState.candidates,
+      reason: app.runtimeResolverState.message,
+    }, {
+      endpointConfigured: Boolean(endpoint.valid && endpoint.url),
+      source: app.runtimeResolverState.status,
+      error: app.runtimeResolverState.error,
+    });
+    const blob = new Blob([JSON.stringify(request, null, 2)], {
+      type: "application/json",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    const identifier = RuntimeMarket.normalizeIsin(form.isin) ||
+      RuntimeMarket.normalizeTicker(form.ticker) ||
+      "instrument";
+    anchor.href = url;
+    anchor.download = `keystone-unresolved-${identifier.toLocaleLowerCase()}.json`;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    showToast("Sanitized unresolved-instrument request exported.");
+  }
+
+  function updateRuntimeProviderUi() {
+    const input = $("resolver-endpoint-url");
+    const status = $("resolver-endpoint-status");
+    if (!input || !status) {
+      return;
+    }
+    const endpoint = RuntimeMarket.cleanText(
+      app.portfolio.preferences.resolverEndpointUrl,
+      2_000,
+    );
+    input.value = endpoint;
+    const runtimeCount = app.instrumentCatalog.filter(
+      (entry) => entry.runtimeManaged,
+    ).length;
+    const cacheCount = Object.values(app.marketCache).filter(
+      (entry) => entry.quote || entry.history,
+    ).length;
+    const failedCount = Object.values(app.marketCache).filter(
+      (entry) => entry.status === "unavailable",
+    ).length;
+    status.textContent = endpoint
+      ? `Endpoint configured locally; ${runtimeCount} runtime mappings and ${cacheCount} cached instruments. Identifiers only are sent.`
+      : `Local catalog/manual mode; ${runtimeCount} runtime mappings and ${cacheCount} cached instruments. Manual quotes always remain available.`;
+    if (failedCount) {
+      status.textContent += ` ${failedCount} ${
+        failedCount === 1 ? "provider refresh failed" : "provider refreshes failed"
+      }; last-known-good data is retained.`;
+    }
+    status.classList.remove("field-error");
+  }
+
+  async function saveRuntimeEndpoint() {
+    const input = $("resolver-endpoint-url");
+    const status = $("resolver-endpoint-status");
+    const validated = RuntimeMarket.validateEndpointUrl(input.value);
+    if (!validated.valid) {
+      status.textContent = validated.error;
+      status.classList.add("field-error");
+      input.setAttribute("aria-invalid", "true");
+      return;
+    }
+    input.removeAttribute("aria-invalid");
+    const success = await persistPortfolio({
+      ...app.portfolio,
+      preferences: {
+        ...app.portfolio.preferences,
+        resolverEndpointUrl: validated.url,
+      },
+    }, validated.url
+      ? "Runtime market-data endpoint saved in this browser."
+      : "Runtime endpoint cleared; local and manual workflows remain active.");
+    if (success) {
+      updateRuntimeProviderUi();
+      updateInstrumentResolution({ apply: false, requestRemote: true });
+      if (validated.url) {
+        void refreshRuntimeMarketData();
+      }
+    }
+  }
+
+  function mappingForSavedTransaction(candidate) {
+    const selected = app.runtimeResolverState.selectedMapping ||
+      app.runtimeResolverState.candidates.find(
+        (entry) => entry.instrumentId === app.runtimeResolverState.selectedInstrumentId,
+      );
+    if (selected) {
+      return RuntimeMarket.normalizeCatalogEntry({
+        ...selected,
+        provider: selected.provider || "runtime-endpoint",
+        status: "resolved",
+        confidence: selected.confidence ?? 1,
+        runtimeManaged: true,
+        resolvedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+    }
+    const local = resolveInstrumentFromRuntime(candidate);
+    if (local.entry && ["resolved", "manual"].includes(
+      local.entry.status,
+    )) {
+      return RuntimeMarket.normalizeCatalogEntry(local.entry);
+    }
+    return RuntimeMarket.mappingFromTransaction(candidate, {
+      source: "manual",
+      status: "manual",
+      confidence: 1,
+      resolvedAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
   }
 
   async function saveTransactionCandidate(candidate) {
+    const mapping = mappingForSavedTransaction(candidate);
+    if (mapping) {
+      upsertRuntimeCatalogEntry(mapping);
+    }
+    const manualQuoteValue = Number(candidate.manualQuote);
+    const transaction = { ...candidate };
+    delete transaction.manualQuote;
     const transactions = app.editingTransactionId
       ? app.portfolio.transactions.map((record) => (
-        record.id === app.editingTransactionId ? candidate : record
+        record.id === app.editingTransactionId ? transaction : record
       ))
-      : [...app.portfolio.transactions, candidate];
+      : [...app.portfolio.transactions, transaction];
+    const quotes = { ...app.portfolio.quotes };
+    const transactionKey = Logic.holdingKey(transaction);
+    if (Number.isFinite(manualQuoteValue) && manualQuoteValue > 0) {
+      quotes[transactionKey] = {
+        key: transactionKey,
+        instrumentId: Logic.instrumentIdentifier(transaction),
+        company: transaction.company,
+        ticker: transaction.ticker,
+        isin: transaction.isin,
+        exchange: transaction.exchange || "",
+        currency: Logic.settlementCurrency(transaction),
+        price: manualQuoteValue,
+        source: "user",
+        updatedAt: new Date().toISOString(),
+      };
+    } else if (candidate.manualQuote === "" && app.editingTransactionId) {
+      const existing = app.portfolio.quotes[transactionKey];
+      if (existing?.source === "user") {
+        delete quotes[transactionKey];
+      }
+    }
+    const runtimeSaved = await persistRuntimeMarketData();
+    if (!runtimeSaved) {
+      return false;
+    }
+    const normalizedTransactions = applyRuntimeCatalogToTransactions(transactions);
+    const normalizedQuotes = remapQuotesForTransactions(
+      quotes,
+      app.portfolio.transactions,
+      normalizedTransactions,
+    );
+    const normalizedQuoteHistory = remapQuotesForTransactions(
+      app.portfolio.quoteHistory.quotes,
+      app.portfolio.transactions,
+      normalizedTransactions,
+    );
     const success = await persistPortfolio({
       ...app.portfolio,
-      transactions,
+      transactions: normalizedTransactions,
+      quotes: normalizedQuotes,
+      quoteHistory: {
+        ...app.portfolio.quoteHistory,
+        quotes: normalizedQuoteHistory,
+      },
     }, app.editingTransactionId ? "Transaction updated." : "Transaction saved.");
     if (success) {
       $("duplicate-dialog").close();
-      $("transaction-dialog").close();
+      closeDialog("transaction-dialog");
       app.pendingTransaction = null;
       app.pendingDuplicateMatches = [];
       app.editingTransactionId = null;
+      mergeRuntimeQuotesIntoPublished();
+      mergeRuntimeHistoriesIntoSeries();
+      renderAll();
+      if (mapping?.runtimeManaged) {
+        void refreshRuntimeInstrument(mapping);
+      }
     }
     return success;
   }
@@ -1748,6 +2887,30 @@
       ...validation.errors,
       ...validation.warnings,
     };
+    const manualQuote = RuntimeMarket.cleanText(rawCandidate.manualQuote, 40);
+    if (manualQuote) {
+      const parsedManualQuote = Number(manualQuote);
+      if (!Number.isFinite(parsedManualQuote) || parsedManualQuote <= 0) {
+        submissionIssues.manualQuote = "Manual quote must be greater than zero or left blank.";
+      }
+    }
+    if (
+      ["candidate", "ambiguous"].includes(app.runtimeResolverState.status) &&
+      !app.runtimeResolverState.selectedInstrumentId
+    ) {
+      submissionIssues.identifier =
+        "Choose the exact instrument match or clear/adjust the identifier to save a manual mapping.";
+    }
+    const selectedMapping = app.runtimeResolverState.selectedMapping;
+    if (
+      selectedMapping?.quoteCurrency &&
+      RuntimeMarket.normalizeCurrency(rawCandidate.currency) !==
+        selectedMapping.quoteCurrency
+    ) {
+      submissionIssues.currency = `${selectedMapping.company || selectedMapping.ticker} is quoted in ${
+        selectedMapping.quoteCurrency
+      }; correct the market currency before saving.`;
+    }
     if (Object.keys(submissionIssues).length) {
       showTransactionErrors(submissionIssues);
       return;
@@ -1904,6 +3067,7 @@
     $("holding-dialog-subtitle").textContent = [
       holding.isin,
       holding.ticker,
+      holding.exchange,
       holding.currency,
       `${holding.transactionCount} transaction${holding.transactionCount === 1 ? "" : "s"}`,
     ].filter(Boolean).join(" · ");
@@ -1939,9 +3103,10 @@
         ? "—"
         : formatPrice(holding.currentQuote, holding.currency), holding.quote
         ? (holding.quote.source === "published"
-          ? `${holding.quote.stale ? "Stale auto quote" : "Published quote"} · ${formatDate(
-            holding.quote.asOf || holding.quote.updatedAt,
-          )}`
+          ? `${holding.quote.stale ? "Stale auto quote" : "Published quote"} · ${[
+            holding.quote.provider,
+            formatDate(holding.quote.asOf || holding.quote.updatedAt),
+          ].filter(Boolean).join(" · ")}`
           : `Manual override${canUsePublishedQuote
             ? ` · scheduled ${formatHoldingPrice(
               publishedQuote.price,
@@ -2113,7 +3278,8 @@
   }
 
   function renderHoldingChart(holding) {
-    const publishedHistory = app.marketHistory.series?.[holding.key]?.points || [];
+    const publishedSeries = app.marketHistory.series?.[holding.key];
+    const publishedHistory = publishedSeries?.points || [];
     const asOf = new Date();
     const dailyPoints = Logic.holdingDailySeries(holding, publishedHistory, { asOf });
     const usingDailyHistory = dailyPoints.length > 0;
@@ -2136,6 +3302,12 @@
       if (app.marketHistory.generatedAt) {
         note += ` History generated ${formatDate(app.marketHistory.generatedAt)}.`;
       }
+      if (publishedSeries?.historyProvider) {
+        note += ` Source: ${publishedSeries.historyProvider}.`;
+      }
+      if (publishedSeries?.status === "stale" || publishedSeries?.error) {
+        note += " The last-known-good cache is shown because the refresh failed.";
+      }
     } else if (holding.currentQuote == null) {
       note = "Invested capital is shown below. Daily history is not available for this instrument yet.";
     } else {
@@ -2145,6 +3317,10 @@
       note = `The recorded execution date starts on ${formatDate(
         firstPurchaseDate,
       )} and is later than now. The position is preserved and quoted, but it is excluded from historical chart points until that execution time.`;
+    }
+    const runtimeFailure = app.marketCache[holding.instrumentId];
+    if (runtimeFailure?.status === "unavailable" && runtimeFailure.error) {
+      note += ` Runtime provider unavailable: ${runtimeFailure.error} Last-known-good data, when present, remains visible; a manual quote always works.`;
     }
 
     renderCapitalEvolutionChart($("holding-chart"), points, {
@@ -2388,6 +3564,15 @@
       data: {
         transactions: app.portfolio.transactions,
         quotes: Object.values(app.portfolio.quotes),
+        instrumentCatalog: app.instrumentCatalog,
+        marketCache: Object.values(app.marketCache),
+        resolver: {
+          endpointConfigured: Boolean(
+            RuntimeMarket.validateEndpointUrl(
+              app.portfolio.preferences.resolverEndpointUrl,
+            ).url,
+          ),
+        },
       },
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
@@ -2409,6 +3594,7 @@
     const identifier = {
       isin: Logic.normalizeIsin(raw.isin),
       ticker: Logic.normalizeTicker(raw.ticker),
+      exchange: Logic.normalizeExchange(raw.exchange),
     };
     const instrumentId = Logic.instrumentIdentifier(identifier);
     const key = raw.key && raw.key.includes("::")
@@ -2423,6 +3609,7 @@
       company: Logic.cleanText(raw.company),
       ticker: identifier.ticker,
       isin: identifier.isin,
+      exchange: identifier.exchange,
       currency,
       price,
       source: raw.source === "example" ? "example" : "user",
@@ -2432,15 +3619,31 @@
 
   function prepareImport(payload) {
     const data = payload && payload.data ? payload.data : payload;
-    if (!data || (!Array.isArray(data.transactions) && !Array.isArray(data.quotes))) {
+    if (!data || !(
+      Array.isArray(data.transactions) ||
+      Array.isArray(data.quotes) ||
+      Array.isArray(data.instrumentCatalog) ||
+      Array.isArray(data.marketCache)
+    )) {
       throw new Error("This file is not a Keystone portfolio backup.");
     }
     if (payload.version && Number(payload.version) !== STORAGE_VERSION) {
       throw new Error(`Backup version ${payload.version} is not supported.`);
     }
 
+    const importedCatalog = RuntimeMarket.normalizeCatalog(data.instrumentCatalog);
+    const importedMarketCache = Array.isArray(data.marketCache)
+      ? RuntimeMarket.mergeMarketCache({}, data.marketCache)
+      : {};
+    const availableCatalog = RuntimeMarket.mergeCatalogEntries(
+      app.instrumentCatalog,
+      importedCatalog,
+    );
     const importedTransactions = Array.isArray(data.transactions)
-      ? data.transactions.map(normalizeLoadedTransaction).map((transaction) => ({
+      ? data.transactions.map(normalizeLoadedTransaction).map((transaction) => {
+        const mapping = RuntimeMarket.resolveFromCatalog(availableCatalog, transaction);
+        return applyInstrumentMapping(transaction, mapping.entry);
+      }).map((transaction) => ({
         ...transaction,
         id: uid(),
         source: transaction.source === "example" ? "example" : "user",
@@ -2485,16 +3688,35 @@
       const existing = app.portfolio.quotes[quote.key];
       return !existing || new Date(quote.updatedAt) > new Date(existing.updatedAt);
     });
+    const catalogUpdates = importedCatalog.filter((incoming) => {
+      const resolution = RuntimeMarket.resolveFromCatalog(
+        app.instrumentCatalog,
+        incoming,
+      );
+      return resolution.status === "unresolved" ||
+        !app.instrumentCatalog.some((current) => (
+          current.key === incoming.key &&
+          new Date(current.updatedAt) >= new Date(incoming.updatedAt)
+        ));
+    });
+    const marketCacheUpdates = Object.values(importedMarketCache).filter((incoming) => {
+      const existing = app.marketCache[incoming.instrumentId];
+      return !existing || new Date(existing.updatedAt) <= new Date(incoming.updatedAt);
+    });
 
     return {
       items,
       quoteUpdates,
+      catalogUpdates,
+      marketCacheUpdates,
       importedTransactionCount: importedTransactions.length,
       exactCount: items.filter((item) => item.disposition === "exact").length,
       nearCount: items.filter((item) => item.disposition === "near").length,
       newCount: items.filter((item) => item.disposition === "new").length,
       conflictCount: items.filter((item) => item.disposition === "conflict").length,
       dataQualityCount: items.filter((item) => item.dataQualityWarnings.length).length,
+      importedCatalogCount: importedCatalog.length,
+      importedMarketCacheCount: marketCacheUpdates.length,
     };
   }
 
@@ -2519,6 +3741,15 @@
         } ready to merge. Newer local quotes are preserved.
         Exact duplicates and identifier conflicts are always skipped.
       </p>
+      ${plan.catalogUpdates.length || plan.marketCacheUpdates.length ? `
+        <p class="import-note">
+          Runtime data ready to merge: ${plan.catalogUpdates.length} ${
+            plan.catalogUpdates.length === 1 ? "instrument mapping" : "instrument mappings"
+          } and ${plan.marketCacheUpdates.length} ${
+            plan.marketCacheUpdates.length === 1 ? "market cache" : "market caches"
+          }.
+        </p>
+      ` : ""}
       ${plan.nearCount ? `
         <p class="import-note">
           Likely matches are skipped unless you explicitly select the override below.
@@ -2543,10 +3774,15 @@
       ` : ""}
     `;
     $("import-override-row").hidden = plan.nearCount === 0;
+    const hasRuntimeData = plan.catalogUpdates.length > 0 || plan.marketCacheUpdates.length > 0;
     $("confirm-import-button").textContent = `Import ${importCount} ${
       importCount === 1 ? "transaction" : "transactions"
-    }`;
-    $("confirm-import-button").disabled = importCount === 0 && plan.quoteUpdates.length === 0;
+    }${hasRuntimeData ? " + runtime data" : ""}`;
+    $("confirm-import-button").disabled = (
+      importCount === 0 &&
+      plan.quoteUpdates.length === 0 &&
+      !hasRuntimeData
+    );
   }
 
   async function readImportFile(event) {
@@ -2556,7 +3792,7 @@
     }
     try {
       if (file.size > MAX_IMPORT_BYTES) {
-        throw new Error("This backup is larger than 5 MB.");
+        throw new Error("This backup is larger than 20 MB.");
       }
       const payload = JSON.parse(await file.text());
       app.importPlan = prepareImport(payload);
@@ -2592,13 +3828,74 @@
     for (const quote of plan.quoteUpdates) {
       quotes[quote.key] = quote;
     }
+    const catalogBefore = app.instrumentCatalog;
+    const marketCacheBefore = app.marketCache;
+    app.instrumentCatalog = RuntimeMarket.mergeCatalogEntries(
+      app.instrumentCatalog,
+      plan.catalogUpdates,
+    );
+    for (const transaction of added) {
+      if (RuntimeMarket.resolveFromCatalog(
+        app.instrumentCatalog,
+        transaction,
+      ).status === "unresolved") {
+        const mapping = RuntimeMarket.mappingFromTransaction(transaction, {
+          source: "imported-transaction",
+          status: "manual",
+          confidence: 0.5,
+          updatedAt: new Date().toISOString(),
+        });
+        if (mapping) {
+          upsertRuntimeCatalogEntry(mapping);
+        }
+      }
+    }
+    app.marketCache = RuntimeMarket.mergeMarketCache(
+      app.marketCache,
+      plan.marketCacheUpdates,
+    );
+    const runtimeSaved = await persistRuntimeMarketData();
+    if (!runtimeSaved) {
+      app.instrumentCatalog = catalogBefore;
+      app.marketCache = marketCacheBefore;
+      return;
+    }
+    const normalizedTransactions = applyRuntimeCatalogToTransactions(transactions);
+    const normalizedQuotes = remapQuotesForTransactions(
+      quotes,
+      transactions,
+      normalizedTransactions,
+    );
+    const normalizedQuoteHistory = remapQuotesForTransactions(
+      app.portfolio.quoteHistory.quotes,
+      transactions,
+      normalizedTransactions,
+    );
+    const runtimeSummary = [
+      plan.catalogUpdates.length
+        ? `${plan.catalogUpdates.length} instrument ${
+          plan.catalogUpdates.length === 1 ? "mapping" : "mappings"
+        }`
+        : "",
+      plan.marketCacheUpdates.length
+        ? `${plan.marketCacheUpdates.length} market ${
+          plan.marketCacheUpdates.length === 1 ? "cache" : "caches"
+        }`
+        : "",
+    ].filter(Boolean).join(" and ");
     const success = await persistPortfolio({
       ...app.portfolio,
-      transactions,
-      quotes,
+      transactions: normalizedTransactions,
+      quotes: normalizedQuotes,
+      quoteHistory: {
+        ...app.portfolio.quoteHistory,
+        quotes: normalizedQuoteHistory,
+      },
     }, `Imported ${added.length} ${
       added.length === 1 ? "transaction" : "transactions"
     } and ${plan.quoteUpdates.length} ${plan.quoteUpdates.length === 1 ? "quote" : "quotes"}.${
+      runtimeSummary ? ` Also merged ${runtimeSummary}.` : ""
+    }${
       addedFutureCount
         ? ` ${addedFutureCount} future-dated executed ${
           addedFutureCount === 1 ? "record is" : "records are"
@@ -2608,6 +3905,9 @@
     if (success) {
       $("import-dialog").close();
       app.importPlan = null;
+      mergeRuntimeQuotesIntoPublished();
+      mergeRuntimeHistoriesIntoSeries();
+      renderAll();
     }
   }
 
@@ -2615,6 +3915,17 @@
     const dialog = $(dialogId);
     if (dialog && dialog.open) {
       dialog.close();
+    }
+    if (dialogId === "transaction-dialog") {
+      if (instrumentResolverTimer !== null) {
+        window.clearTimeout(instrumentResolverTimer);
+        instrumentResolverTimer = null;
+      }
+      if (instrumentResolverController !== null) {
+        instrumentResolverController.abort();
+        instrumentResolverController = null;
+      }
+      instrumentResolverSequence += 1;
     }
   }
 
@@ -2643,6 +3954,13 @@
     $("reload-app-button").addEventListener("click", reloadLatestApp);
     $("refresh-quotes-button").addEventListener("click", () => {
       void refreshPublishedMarketData({ announce: true });
+    });
+    $("save-resolver-endpoint").addEventListener("click", () => {
+      void saveRuntimeEndpoint();
+    });
+    $("clear-resolver-endpoint").addEventListener("click", () => {
+      $("resolver-endpoint-url").value = "";
+      void saveRuntimeEndpoint();
     });
     $("quote-refresh-interval").addEventListener("change", updateQuoteRefreshInterval);
 
@@ -2683,7 +4001,7 @@
       if (["quantity", "unitPrice", "fees", "side", "currency"].includes(event.target.name)) {
         updateComputedTotal();
       }
-      if (["isin", "ticker"].includes(event.target.name)) {
+      if (["isin", "ticker", "exchange"].includes(event.target.name)) {
         updateInstrumentResolution({ apply: true });
       } else if (event.target.name === "currency") {
         updateInstrumentResolution();
@@ -2691,8 +4009,18 @@
     });
     $("transaction-form").addEventListener("change", (event) => {
       updateComputedTotal();
-      if (["isin", "ticker", "currency"].includes(event.target.name)) {
+      if (["isin", "ticker", "exchange", "currency"].includes(event.target.name)) {
         updateInstrumentResolution();
+      }
+    });
+    $("transaction-instrument-resolution").addEventListener("click", (event) => {
+      const candidateButton = event.target.closest("[data-select-instrument-candidate]");
+      if (candidateButton) {
+        selectInstrumentCandidate(candidateButton.dataset.selectInstrumentCandidate);
+        return;
+      }
+      if (event.target.closest("[data-export-unresolved-instrument]")) {
+        exportUnresolvedInstrumentRequest();
       }
     });
 
@@ -2770,6 +4098,17 @@
           dialog.close();
         }
       });
+    });
+    $("transaction-dialog").addEventListener("close", () => {
+      if (instrumentResolverTimer !== null) {
+        window.clearTimeout(instrumentResolverTimer);
+        instrumentResolverTimer = null;
+      }
+      if (instrumentResolverController !== null) {
+        instrumentResolverController.abort();
+        instrumentResolverController = null;
+      }
+      instrumentResolverSequence += 1;
     });
   }
 

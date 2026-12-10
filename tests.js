@@ -414,6 +414,35 @@ test("groups market currencies by their explicit settlement currency", () => {
   assert.strictEqual(Logic.portfolioSummary(holdings, "GBP").investedCapital, 0);
 });
 
+test("keeps ticker-only instruments on different exchanges separate", () => {
+  const records = [
+    transaction({
+      id: "us-acme",
+      isin: "",
+      ticker: "ACME",
+      company: "Contoso North",
+      exchange: "NYSE",
+      currency: "USD",
+    }),
+    transaction({
+      id: "ca-acme",
+      isin: "",
+      ticker: "ACME",
+      company: "Contoso Canada",
+      exchange: "TSX",
+      currency: "CAD",
+    }),
+  ];
+  const holdings = Logic.calculateHoldings(records);
+
+  assert.strictEqual(holdings.length, 2);
+  assert.deepStrictEqual(
+    holdings.map((holding) => holding.key).sort(),
+    ["TICKER:ACME@NYSE::EUR", "TICKER:ACME@TSX::EUR"],
+  );
+  assert.strictEqual(Logic.isLikelyNearDuplicate(records[0], records[1]), false);
+});
+
 test("rejects non-EUR fee or settlement currencies", () => {
   const invalidFees = Logic.validateTransaction(transaction({
     currency: "USD",
