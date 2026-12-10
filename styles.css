@@ -594,6 +594,64 @@
     color: #7d312f;
   }
 
+  .data-quality-banner {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 12px;
+    padding: 14px clamp(24px, 4vw, 64px);
+    border-bottom: 1px solid #efddb0;
+    background: var(--warning-soft);
+    color: #6f5119;
+  }
+
+  .data-quality-banner > svg {
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+    fill: none;
+    stroke: currentColor;
+  }
+
+  .data-quality-content > p {
+    margin-top: 4px;
+    font-size: 0.74rem;
+    line-height: 1.45;
+  }
+
+  .data-quality-list {
+    display: grid;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .data-quality-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 10px 12px;
+    border: 1px solid rgba(111, 81, 25, 0.18);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.52);
+  }
+
+  .data-quality-item span,
+  .data-quality-item small {
+    display: block;
+  }
+
+  .data-quality-item small {
+    margin-top: 3px;
+    color: #7d673c;
+    font-size: 0.68rem;
+  }
+
+  .button-compact {
+    min-height: 32px;
+    padding: 6px 12px;
+    font-size: 0.7rem;
+  }
+
   .currency-control {
     display: grid;
     grid-template-columns: auto minmax(90px, auto);
@@ -1240,7 +1298,8 @@
 
   .status-badge,
   .side-badge,
-  .source-badge {
+  .source-badge,
+  .data-quality-badge {
     display: inline-flex;
     align-items: center;
     width: fit-content;
@@ -1280,6 +1339,11 @@
   .source-badge {
     background: #edf0fa;
     color: #55648a;
+  }
+
+  .data-quality-badge {
+    background: var(--warning-soft);
+    color: var(--warning);
   }
 
   .recent-empty,
@@ -1590,6 +1654,23 @@
 
   .form-note {
     margin-top: 12px;
+  }
+
+  .instrument-resolution {
+    margin-top: 14px;
+    padding: 11px 13px;
+    border: 1px solid #cbdccd;
+    border-radius: 11px;
+    background: var(--positive-soft);
+    color: var(--positive);
+    font-size: 0.7rem;
+    line-height: 1.5;
+  }
+
+  .instrument-resolution.is-warning {
+    border-color: #e5cf92;
+    background: var(--warning-soft);
+    color: var(--warning);
   }
 
   .segmented-control {
@@ -2019,8 +2100,27 @@
 
   .import-counts {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 8px;
+  }
+
+  .import-count-warning {
+    border-color: #ead59d;
+    background: var(--warning-soft);
+  }
+
+  .import-quality-warning {
+    display: grid;
+    gap: 7px;
+    margin-top: 14px;
+    padding: 14px 15px;
+    border: 1px solid #ead59d;
+    border-left: 3px solid var(--warning);
+    border-radius: 11px;
+    background: var(--warning-soft);
+    color: #6f5119;
+    font-size: 0.72rem;
+    line-height: 1.5;
   }
 
   .import-count {

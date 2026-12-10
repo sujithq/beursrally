@@ -11,6 +11,15 @@
 
   const EPSILON = 1e-9;
   const NEAR_DUPLICATE_WINDOW_MS = 24 * 60 * 60 * 1000;
+  const INSTRUMENT_CATALOG = [
+    {
+      isin: "US1912161007",
+      ticker: "KO",
+      company: "The Coca-Cola Company",
+      marketCurrency: "USD",
+      quoteSymbol: "KO",
+    },
+  ];
 
   function cleanText(value) {
     return typeof value === "string" ? value.trim() : "";
@@ -26,6 +35,36 @@
 
   function normalizeTicker(value) {
     return cleanText(value).toUpperCase().replace(/\s+/g, "");
+  }
+
+  function resolveInstrument(candidate) {
+    const isin = normalizeIsin(candidate && candidate.isin);
+    const ticker = normalizeTicker(candidate && candidate.ticker);
+    const byIsin = INSTRUMENT_CATALOG.find((instrument) => instrument.isin === isin) || null;
+    const byTicker = INSTRUMENT_CATALOG.find((instrument) => instrument.ticker === ticker) || null;
+    const instrument = byIsin || byTicker;
+    if (!instrument) {
+      return null;
+    }
+    return {
+      ...instrument,
+      conflict: Boolean(byIsin && byTicker && byIsin.isin !== byTicker.isin),
+      matchedBy: byIsin ? "isin" : "ticker",
+    };
+  }
+
+  function normalizeInstrumentMetadata(transaction) {
+    const resolved = resolveInstrument(transaction);
+    if (!resolved || resolved.conflict) {
+      return { ...transaction };
+    }
+    return {
+      ...transaction,
+      company: resolved.company,
+      ticker: resolved.ticker,
+      isin: resolved.isin,
+      currency: resolved.marketCurrency,
+    };
   }
 
   function settlementCurrency(transaction) {
@@ -253,20 +292,31 @@
     });
   }
 
-  function validateTransaction(transaction) {
+  function validateTransaction(transaction, options = {}) {
     const errors = {};
-    const company = cleanText(transaction.company);
-    const isin = normalizeIsin(transaction.isin);
-    const ticker = normalizeTicker(transaction.ticker);
+    const warnings = {};
+    const resolved = resolveInstrument(transaction);
+    const company = resolved && !resolved.conflict
+      ? resolved.company
+      : cleanText(transaction.company);
+    const isin = resolved && !resolved.conflict
+      ? resolved.isin
+      : normalizeIsin(transaction.isin);
+    const ticker = resolved && !resolved.conflict
+      ? resolved.ticker
+      : normalizeTicker(transaction.ticker);
     const date = canonicalDatetime(transaction.executedAt);
     const side = cleanText(transaction.side).toLowerCase();
     const status = cleanText(transaction.status).toLowerCase();
-    const currency = normalizeCurrency(transaction.currency);
     const feeCurrency = feesCurrency(transaction);
     const settlement = settlementCurrency(transaction);
     const quantity = numberValue(transaction.quantity);
     const unitPrice = numberValue(transaction.unitPrice);
     const fees = numberValue(transaction.fees);
+    const enteredCurrency = normalizeCurrency(transaction.currency);
+    const normalizedMarketCurrency = resolved && !resolved.conflict
+      ? resolved.marketCurrency
+      : enteredCurrency;
 
     if (!company) {
       errors.company = "Enter a company or instrument name.";
@@ -279,6 +329,12 @@
     }
     if (!date) {
       errors.executedAt = "Choose a valid execution date and time.";
+    } else if (
+      status === "executed" &&
+      !options.allowFutureExecuted &&
+      new Date(date).getTime() > (options.now ? new Date(options.now).getTime() : Date.now())
+    ) {
+      errors.executedAt = "Executed transactions cannot be dated in the future. Correct the date or mark the record pending.";
     }
     if (!["buy", "sell"].includes(side)) {
       errors.side = "Choose buy or sell.";
@@ -295,8 +351,17 @@
     if (!Number.isFinite(fees) || fees < 0) {
       errors.fees = "Fees cannot be negative.";
     }
-    if (!/^[A-Z]{3}$/.test(currency)) {
+    if (!/^[A-Z]{3}$/.test(enteredCurrency)) {
       errors.currency = "Choose a three-letter currency.";
+    }
+    if (resolved?.conflict) {
+      errors.identifier = `${normalizeTicker(transaction.ticker)} identifies a different instrument from ${normalizeIsin(transaction.isin)}.`;
+    } else if (
+      resolved &&
+      enteredCurrency &&
+      enteredCurrency !== resolved.marketCurrency
+    ) {
+      warnings.currency = `${resolved.company} is quoted in ${resolved.marketCurrency}; change the market currency from ${enteredCurrency}. The EUR-settled unit cost remains unchanged.`;
     }
     if (!/^[A-Z]{3}$/.test(feeCurrency)) {
       errors.feesCurrency = "Choose a valid fee currency.";
@@ -311,6 +376,8 @@
     return {
       valid: Object.keys(errors).length === 0,
       errors,
+      warnings,
+      instrument: resolved,
       normalized: {
         company,
         isin,
@@ -321,7 +388,7 @@
         quantity,
         unitPrice,
         fees,
-        currency,
+        currency: normalizedMarketCurrency,
         feesCurrency: feeCurrency,
         settlementCurrency: settlement,
       },
@@ -376,11 +443,31 @@
     state.shares = remaining;
   }
 
+  function isFutureExecutedTransaction(transaction, now = new Date()) {
+    if (cleanText(transaction && transaction.status).toLowerCase() !== "executed") {
+      return false;
+    }
+    const executedAt = canonicalDatetime(transaction.executedAt);
+    const currentTime = new Date(now).getTime();
+    return Boolean(
+      executedAt &&
+      Number.isFinite(currentTime) &&
+      new Date(executedAt).getTime() > currentTime
+    );
+  }
+
+  function futureExecutedTransactions(transactions, now = new Date()) {
+    return (Array.isArray(transactions) ? transactions : []).filter(
+      (transaction) => isFutureExecutedTransaction(transaction, now),
+    );
+  }
+
   function calculateHoldings(transactions, quotes) {
     const quoteStore = quotes || {};
     const groups = new Map();
 
-    for (const transaction of transactions) {
+    for (const rawTransaction of transactions) {
+      const transaction = normalizeInstrumentMetadata(rawTransaction);
       const key = holdingKey(transaction);
       if (!key || transaction.status !== "executed") {
         continue;
@@ -446,24 +533,27 @@
     });
   }
 
-  function holdingTimeline(holding, quotePrice) {
+  function holdingTimeline(holding, quotePrice, options = {}) {
     const state = { shares: 0, grossBasis: 0, feeBasis: 0 };
     const latestQuote = Number.isFinite(Number(quotePrice))
       ? Number(quotePrice)
       : holding.currentQuote;
 
-    return holding.transactions.map((transaction) => {
-      applyExecutedTransaction(state, transaction);
-      const investedCapital = state.grossBasis + state.feeBasis;
-      return {
-        at: transaction.executedAt,
-        shares: state.shares,
-        investedCapital,
-        marketValue: Number.isFinite(latestQuote) ? state.shares * latestQuote : null,
-        side: transaction.side,
-        quantity: numberValue(transaction.quantity),
-      };
-    });
+    const asOf = options.asOf ? new Date(options.asOf) : null;
+    return holding.transactions
+      .filter((transaction) => !asOf || new Date(transaction.executedAt) <= asOf)
+      .map((transaction) => {
+        applyExecutedTransaction(state, transaction);
+        const investedCapital = state.grossBasis + state.feeBasis;
+        return {
+          at: transaction.executedAt,
+          shares: state.shares,
+          investedCapital,
+          marketValue: Number.isFinite(latestQuote) ? state.shares * latestQuote : null,
+          side: transaction.side,
+          quantity: numberValue(transaction.quantity),
+        };
+      });
   }
 
   function localDateKey(value) {
@@ -477,7 +567,7 @@
     return `${year}-${month}-${day}`;
   }
 
-  function holdingDailySeries(holding, historyPoints) {
+  function holdingDailySeries(holding, historyPoints, options = {}) {
     if (!Array.isArray(historyPoints) || !historyPoints.length) {
       return [];
     }
@@ -494,14 +584,17 @@
     const state = { shares: 0, grossBasis: 0, feeBasis: 0 };
     let transactionIndex = 0;
     const points = [];
+    const asOfDate = options.asOf ? localDateKey(options.asOf) : "";
+    const asOfTime = options.asOf ? new Date(options.asOf).getTime() : Infinity;
 
     for (const history of sortedPoints) {
-      if (history.date < firstPurchaseDate) {
+      if (history.date < firstPurchaseDate || (asOfDate && history.date > asOfDate)) {
         continue;
       }
       while (
         transactionIndex < transactions.length &&
-        localDateKey(transactions[transactionIndex].executedAt) <= history.date
+        localDateKey(transactions[transactionIndex].executedAt) <= history.date &&
+        new Date(transactions[transactionIndex].executedAt).getTime() <= asOfTime
       ) {
         applyExecutedTransaction(state, transactions[transactionIndex]);
         transactionIndex += 1;
@@ -523,12 +616,14 @@
     return points;
   }
 
-  function portfolioDailySeries(holdings, marketHistory) {
+  function portfolioDailySeries(holdings, marketHistory, options = {}) {
     if (!Array.isArray(holdings) || !holdings.length) {
       return [];
     }
     const history = marketHistory || {};
     const dates = new Set();
+    const asOfDate = options.asOf ? localDateKey(options.asOf) : "";
+    const asOfTime = options.asOf ? new Date(options.asOf).getTime() : Infinity;
     const positionStates = holdings.map((holding) => {
       const points = [...(history[holding.key]?.points || [])]
         .sort((a, b) => a.date.localeCompare(b.date));
@@ -564,6 +659,9 @@
 
     const result = [];
     for (const date of [...dates].sort()) {
+      if (asOfDate && date > asOfDate) {
+        continue;
+      }
       let investedCapital = 0;
       let marketValue = 0;
       let activeHoldings = 0;
@@ -577,7 +675,8 @@
         const previousTransactionIndex = position.transactionIndex;
         while (
           position.transactionIndex < position.transactions.length &&
-          localDateKey(position.transactions[position.transactionIndex].executedAt) <= date
+          localDateKey(position.transactions[position.transactionIndex].executedAt) <= date &&
+          new Date(position.transactions[position.transactionIndex].executedAt).getTime() <= asOfTime
         ) {
           applyExecutedTransaction(
             position.state,
@@ -812,8 +911,12 @@
     isLikelyNearDuplicate,
     findNearDuplicates,
     findIdentifierConflicts,
+    resolveInstrument,
+    normalizeInstrumentMetadata,
     validateTransaction,
     validatePositionSequence,
+    isFutureExecutedTransaction,
+    futureExecutedTransactions,
     calculateHoldings,
     holdingTimeline,
     holdingDailySeries,

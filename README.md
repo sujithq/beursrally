@@ -64,6 +64,9 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
 - [`scripts/update-quotes.mjs`](scripts/update-quotes.mjs) fetches best-effort latest regular-market
   prices from the keyless Yahoo Finance chart endpoint, converts USD prices to EUR, and writes
   [`quotes.json`](quotes.json). GBP pence/FX normalization is tested explicitly.
+- Known ISIN/ticker resolution normalizes The Coca-Cola Company (`US1912161007` / `KO`) to a USD
+  market quote while preserving the broker's EUR-settled unit cost and EUR fees. Scheduled quotes
+  and daily history therefore convert the market price to reporting EUR without repricing basis.
 - The feed is refreshed by [`.github/workflows/quotes.yml`](.github/workflows/quotes.yml) every
   **5 minutes during 09:00–17:30 Europe/Brussels on weekdays** and through manual workflow dispatch.
   A Brussels-time guard handles CET/CEST. The publisher writes and deploys only when a quote value,
@@ -103,6 +106,10 @@ add its verified symbol to `quote-sources.json`; otherwise the holding remains m
 - Symbols without usable daily history keep the existing current-quote/transaction fallback. A
   provider change triggers a full backfill from the configured portfolio history start instead of
   blending incompatible price series.
+- Executed records dated after the current time are retained as entered, surfaced as data-quality
+  warnings, and excluded from historical chart reconstruction until their execution time. New
+  manual entries are blocked for correction; imports preserve the original record and expose an Edit
+  action. Pending future-dated records remain explicitly pending.
 
 ## Calculation model
 
@@ -129,7 +136,7 @@ part of the trusted example set while normal user-entry duplicate checks remain 
 - `node --check logic.js`
 - `node --check storage.js`
 - `node --check app.js`
-- `node tests.js` — **14 focused tests passed**
+- `node tests.js` — **22 focused tests passed**
   - normalized exact fingerprints and edit exclusion
   - exact and near-duplicate boundaries
   - same-ISIN/company conflict detection
@@ -141,15 +148,20 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - currency separation
   - oversell rejection
   - daily shares, invested capital, and market value reconstruction
+  - Coca-Cola ISIN/ticker resolution without repricing EUR basis
+  - future-dated executed validation and as-of chart exclusion
+  - duplicate re-import stability after metadata normalization
   - quote-driven timeline values
-- `node --test tests/quotes.test.mjs` — **5 focused quote tests passed**
+- `node --test tests/quotes.test.mjs` — **9 focused quote tests passed**
   - GBX/GBP normalization
   - latest finite close fallback
   - USD and GBP to EUR conversion
+  - Coca-Cola `KO` USD quote conversion to EUR
+  - official BNY FE Precision NAV extraction
   - missing-FX failure behavior
-- `node scripts/update-quotes.mjs` — **12 prices published with 0 refresh errors**
-- Preview server responded successfully at `http://127.0.0.1:4173/`.
-- Playwright browser checks completed at 1440×1000 and 390×844:
+- `node scripts/update-quotes.mjs` — **13 prices published with 0 refresh errors**
+- Preview server responded successfully at `http://127.0.0.1:4180/`.
+- Playwright browser checks completed at desktop and 600px:
   - no browser console errors or horizontal overflow
   - IndexedDB persistence after reload
   - three removable examples produced 61 shares and €5,025.34 invested; changing the manual quote
@@ -158,6 +170,8 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - exact duplicate blocked with matching record visible and no count increase
   - near duplicate exposed the explicit override and did not save automatically
   - validation displayed field-level errors without changing the count
+  - Coca-Cola imported as `KO`, USD market, EUR settlement, and 13/13 positions priced
+  - the future-dated record remained editable, visible, and absent from chart history
   - holding detail rendered six native SVG chart points and updated on quote save
   - an Akamai daily-history chart rendered 11 close dates from 20 Nov through 7 Dec and 22 chart
     points for the invested/value lines

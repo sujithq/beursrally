@@ -178,6 +178,158 @@ test("defaults fees and investment basis to EUR settlement while retaining marke
   closeTo(holding.investedCapital, 88.36);
 });
 
+test("resolves Coca-Cola metadata without repricing the EUR-settled cost", () => {
+  const raw = transaction({
+    company: "Coca Cola Ord Shs",
+    ticker: "",
+    isin: "US1912161007",
+    executedAt: "2026-12-11T14:32:46.000Z",
+    quantity: 1,
+    unitPrice: 89.14,
+    fees: 5.31,
+    currency: "EUR",
+  });
+  const validation = Logic.validateTransaction(raw, {
+    now: "2026-12-10T06:02:15.544Z",
+    allowFutureExecuted: true,
+  });
+
+  assert.strictEqual(validation.valid, true);
+  assert.match(validation.warnings.currency, /quoted in USD/);
+  assert.strictEqual(validation.normalized.company, "The Coca-Cola Company");
+  assert.strictEqual(validation.normalized.ticker, "KO");
+  assert.strictEqual(validation.normalized.isin, "US1912161007");
+  assert.strictEqual(validation.normalized.currency, "USD");
+  assert.strictEqual(validation.normalized.settlementCurrency, "EUR");
+  assert.strictEqual(validation.normalized.feesCurrency, "EUR");
+  closeTo(validation.normalized.unitPrice, 89.14);
+  closeTo(validation.normalized.fees, 5.31);
+
+  const holding = Logic.calculateHoldings(
+    [raw],
+    {
+      "ISIN:US1912161007::EUR": {
+        price: 64,
+        currency: "EUR",
+        source: "published",
+      },
+    },
+  )[0];
+  assert.strictEqual(holding.marketCurrency, "USD");
+  assert.strictEqual(holding.currency, "EUR");
+  closeTo(holding.investedCapital, 94.45);
+  closeTo(holding.currentValue, 64);
+  closeTo(holding.unrealizedGain, -30.45);
+});
+
+test("validates future executed records without changing their date", () => {
+  const future = transaction({
+    company: "Coca Cola Ord Shs",
+    ticker: "",
+    isin: "US1912161007",
+    executedAt: "2026-12-11T14:32:46.000Z",
+    quantity: 1,
+    unitPrice: 89.14,
+    fees: 5.31,
+    currency: "USD",
+  });
+  const now = "2026-12-10T06:02:15.544Z";
+  const rejected = Logic.validateTransaction(future, { now });
+  const preserved = Logic.validateTransaction(future, {
+    now,
+    allowFutureExecuted: true,
+  });
+  const pending = Logic.validateTransaction({ ...future, status: "pending" }, { now });
+
+  assert.match(rejected.errors.executedAt, /future/);
+  assert.strictEqual(preserved.valid, true);
+  assert.strictEqual(preserved.normalized.executedAt, "2026-12-11T14:32:46.000Z");
+  assert.strictEqual(pending.valid, true);
+  assert.strictEqual(Logic.isFutureExecutedTransaction(future, now), true);
+  assert.deepStrictEqual(
+    Logic.futureExecutedTransactions([future], now).map((record) => record.id),
+    [future.id],
+  );
+});
+
+test("keeps future executed purchases out of historical charts", () => {
+  const current = transaction({
+    id: "current-buy",
+    isin: "US0000000001",
+    company: "Current Position",
+    executedAt: "2026-12-01T10:00:00Z",
+    quantity: 1,
+    unitPrice: 10,
+    fees: 0,
+  });
+  const future = transaction({
+    id: "future-buy",
+    isin: "US1912161007",
+    company: "Coca Cola Ord Shs",
+    executedAt: "2026-12-11T14:32:46Z",
+    quantity: 1,
+    unitPrice: 89.14,
+    fees: 5.31,
+    currency: "USD",
+  });
+  const holdings = Logic.calculateHoldings([current, future]);
+  const currentHolding = holdings.find((holding) => holding.isin === "US0000000001");
+  const futureHolding = holdings.find((holding) => holding.isin === "US1912161007");
+  const series = Logic.portfolioDailySeries(holdings, {
+    [currentHolding.key]: { points: [
+      { date: "2026-12-01", price: 11 },
+      { date: "2026-12-10", price: 12 },
+    ] },
+    [futureHolding.key]: { points: [
+      { date: "2026-12-11", price: 65 },
+    ] },
+  }, {
+    asOf: "2026-12-10T06:02:15.544Z",
+  });
+
+  assert.strictEqual(series.length, 2);
+  assert.strictEqual(series.at(-1).date, "2026-12-10");
+  assert.strictEqual(series.at(-1).activeHoldings, 1);
+  closeTo(series.at(-1).investedCapital, 10);
+  assert.deepStrictEqual(
+    Logic.holdingDailySeries(futureHolding, [
+      { date: "2026-12-11", price: 65 },
+    ], {
+      asOf: "2026-12-10T06:02:15.544Z",
+    }),
+    [],
+  );
+});
+
+test("re-imported Coca-Cola records remain exact duplicates after resolution", () => {
+  const raw = transaction({
+    company: "Coca Cola Ord Shs",
+    ticker: "",
+    isin: "US1912161007",
+    executedAt: "2026-12-11T14:32:46.000Z",
+    quantity: 1,
+    unitPrice: 89.14,
+    fees: 5.31,
+    currency: "EUR",
+  });
+  const normalized = Logic.validateTransaction(raw, {
+    allowFutureExecuted: true,
+  }).normalized;
+  const existing = {
+    ...raw,
+    id: "stored",
+    ...normalized,
+  };
+  const imported = {
+    ...raw,
+    id: "imported",
+    ...normalized,
+  };
+
+  assert.strictEqual(Logic.findExactDuplicates(imported, [existing]).length, 1);
+  assert.strictEqual(Logic.findNearDuplicates(imported, [existing]).length, 0);
+});
+
 test("computes buy and sell transaction totals", () => {
   assert.deepStrictEqual(
     Logic.transactionTotal(transaction({ quantity: 2.5, unitPrice: 9.99, fees: 1.25 })),

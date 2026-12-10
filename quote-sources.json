@@ -16,6 +16,12 @@
       "sourceCurrency": "USD"
     },
     {
+      "instrumentKey": "ISIN:US1912161007::EUR",
+      "name": "The Coca-Cola Company",
+      "symbol": "KO",
+      "sourceCurrency": "USD"
+    },
+    {
       "instrumentKey": "ISIN:US5949181045::EUR",
       "name": "Microsoft",
       "symbol": "MSFT",

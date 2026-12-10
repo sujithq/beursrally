@@ -147,6 +147,15 @@
         <button class="text-button" type="button" id="retry-storage-button">Retry</button>
       </div>
 
+      <div class="data-quality-banner" id="data-quality-banner" role="alert" hidden>
+        <svg aria-hidden="true"><use href="#icon-warning"/></svg>
+        <div class="data-quality-content">
+          <strong id="data-quality-heading">Future-dated executed data</strong>
+          <p id="data-quality-summary"></p>
+          <div class="data-quality-list" id="data-quality-list"></div>
+        </div>
+      </div>
+
       <main id="main-content">
         <section class="view is-active" id="dashboard-view" aria-labelledby="dashboard-heading">
           <div class="section-heading dashboard-heading">
@@ -404,6 +413,13 @@
               <small class="field-error" data-error-for="identifier"></small>
             </label>
           </div>
+          <div
+            class="instrument-resolution"
+            id="transaction-instrument-resolution"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
         </fieldset>
 
         <fieldset class="form-section">
@@ -621,8 +637,8 @@
     <div class="noscript-warning">Keystone requires JavaScript to calculate and save your portfolio.</div>
   </noscript>
 
-  <script src="logic.js?v=20261208-portfolio-explanations"></script>
-  <script src="storage.js?v=20261208-portfolio-explanations"></script>
-  <script src="app.js?v=20261208-portfolio-explanations"></script>
+  <script src="logic.js?v=20261210-coca-cola"></script>
+  <script src="storage.js?v=20261210-coca-cola"></script>
+  <script src="app.js?v=20261210-coca-cola"></script>
 </body>
 </html>

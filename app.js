@@ -248,7 +248,9 @@
       createdAt: raw.createdAt || new Date().toISOString(),
       updatedAt: raw.updatedAt || null,
     };
-    const validation = Logic.validateTransaction(candidate);
+    const validation = Logic.validateTransaction(candidate, {
+      allowFutureExecuted: true,
+    });
     if (!validation.valid) {
       const firstError = Object.values(validation.errors)[0];
       throw new Error(`Transaction ${index + 1} is invalid: ${firstError}`);
@@ -934,9 +936,11 @@
 
   function renderPortfolioHistoryChart(summary) {
     const container = $("portfolio-history-chart");
+    const asOf = new Date();
     const series = Logic.portfolioDailySeries(
       summary.holdings,
       app.marketHistory.series || {},
+      { asOf },
     );
     if (!series.length) {
       container.innerHTML = `
@@ -951,7 +955,16 @@
     const coverage = latest.activeHoldings
       ? `${latest.coveredHoldings} of ${latest.activeHoldings} active holdings`
       : "no active holdings";
-    const note = `Portfolio positions are rebuilt from executed transactions by date; holdings enter only after their purchase date. Latest market coverage: ${coverage}. ${
+    const futureCount = Logic.futureExecutedTransactions(
+      app.portfolio.transactions,
+      asOf,
+    ).length;
+    const futureNote = futureCount
+      ? ` ${futureCount} future-dated executed ${
+        futureCount === 1 ? "transaction is" : "transactions are"
+      } excluded until its execution time.`
+      : "";
+    const note = `Portfolio positions are rebuilt from executed transactions by date; holdings enter only after their purchase date. Latest market coverage: ${coverage}.${futureNote} ${
       app.marketHistory.generatedAt
         ? `History generated ${formatDate(app.marketHistory.generatedAt)}.`
         : ""
@@ -1269,6 +1282,7 @@
         ${records.map((transaction) => {
           const total = Logic.transactionTotal(transaction);
           const settlement = Logic.settlementCurrency(transaction);
+          const isFuture = Logic.isFutureExecutedTransaction(transaction);
           return `
             <article class="recent-row">
               <div class="recent-identity">
@@ -1284,7 +1298,7 @@
               </div>
               <span class="recent-cell">
                 <strong>${formatDateTime(transaction.executedAt)}</strong>
-                ${capitalize(transaction.side)}
+                ${capitalize(transaction.side)}${isFuture ? " · Review future date" : ""}
               </span>
               <span class="recent-cell">
                 <strong>${formatNumber(transaction.quantity)} × ${formatPrice(
@@ -1350,6 +1364,7 @@
         ${filtered.map((transaction) => {
           const total = Logic.transactionTotal(transaction);
           const settlement = Logic.settlementCurrency(transaction);
+          const isFuture = Logic.isFutureExecutedTransaction(transaction);
           const isHighlighted = transaction.id === app.highlightedTransactionId;
           const sourceBadge = transaction.source === "example"
             ? '<span class="source-badge">Example</span>'
@@ -1374,6 +1389,7 @@
                     <span class="side-badge side-${escapeHtml(transaction.side)}">${capitalize(
                       transaction.side,
                     )}</span>
+                    ${isFuture ? '<span class="data-quality-badge">Future date</span>' : ""}
                     <span class="status-badge status-${escapeHtml(transaction.status)}">${capitalize(
                       transaction.status,
                     )}</span>
@@ -1421,6 +1437,40 @@
     `;
   }
 
+  function renderDataQualityWarnings() {
+    const futureTransactions = Logic.futureExecutedTransactions(
+      app.portfolio.transactions,
+      new Date(),
+    );
+    const banner = $("data-quality-banner");
+    banner.hidden = futureTransactions.length === 0;
+    if (!futureTransactions.length) {
+      $("data-quality-list").replaceChildren();
+      return;
+    }
+
+    $("data-quality-heading").textContent = futureTransactions.length === 1
+      ? "1 future-dated executed transaction"
+      : `${futureTransactions.length} future-dated executed transactions`;
+    $("data-quality-summary").textContent =
+      "The original records are preserved, but they do not enter capital history before their execution time. Review the date or status.";
+    $("data-quality-list").innerHTML = futureTransactions.map((transaction) => `
+      <div class="data-quality-item">
+        <span>
+          <strong>${escapeHtml(transaction.company)}</strong>
+          <small>${escapeHtml(formatDateTime(transaction.executedAt))} · ${escapeHtml(
+            transaction.ticker || transaction.isin,
+          )}</small>
+        </span>
+        <button
+          class="button button-secondary button-compact"
+          type="button"
+          data-quality-edit-transaction="${escapeHtml(transaction.id)}"
+        >Edit</button>
+      </div>
+    `).join("");
+  }
+
   function renderAll() {
     const previousCurrency = app.selectedCurrency;
     renderDashboard();
@@ -1433,6 +1483,7 @@
       (transaction) => transaction.source === "example",
     ) || Object.values(app.portfolio.quotes).some((quote) => quote.source === "example");
     $("remove-example-button").hidden = !hasExamples;
+    renderDataQualityWarnings();
     updateQuoteFeedUi();
   }
 
@@ -1515,6 +1566,7 @@
     currencySelect.value = transactionCurrency;
     form.elements.fees.value = existing ? existing.fees : "0";
     updateComputedTotal();
+    updateInstrumentResolution();
     if (!$("transaction-dialog").open) {
       $("transaction-dialog").showModal();
     }
@@ -1567,6 +1619,43 @@
     }
   }
 
+  function updateInstrumentResolution({ apply = false } = {}) {
+    const panel = $("transaction-instrument-resolution");
+    const form = $("transaction-form");
+    const resolution = Logic.resolveInstrument({
+      isin: form.elements.isin.value,
+      ticker: form.elements.ticker.value,
+    });
+    if (!resolution) {
+      panel.hidden = true;
+      panel.textContent = "";
+      panel.classList.remove("is-warning");
+      return;
+    }
+
+    if (apply && !resolution.conflict) {
+      form.elements.company.value = resolution.company;
+      form.elements.ticker.value = resolution.ticker;
+      form.elements.isin.value = resolution.isin;
+      form.elements.currency.value = resolution.marketCurrency;
+      updateComputedTotal();
+    }
+
+    const selectedCurrency = Logic.normalizeCurrency(form.elements.currency.value);
+    const mismatch = selectedCurrency && selectedCurrency !== resolution.marketCurrency;
+    panel.hidden = false;
+    panel.classList.toggle("is-warning", Boolean(resolution.conflict || mismatch));
+    if (resolution.conflict) {
+      panel.textContent = "The entered ticker and ISIN identify different instruments. Correct one identifier before saving.";
+      return;
+    }
+    if (mismatch) {
+      panel.textContent = `${resolution.company} is quoted in ${resolution.marketCurrency}, not ${selectedCurrency}. Choose ${resolution.marketCurrency}; the broker's EUR unit cost and fees stay unchanged.`;
+      return;
+    }
+    panel.textContent = `Resolved as ${resolution.company} · ${resolution.ticker} · ${resolution.isin} · ${resolution.marketCurrency} market quote.`;
+  }
+
   async function saveTransactionCandidate(candidate) {
     const transactions = app.editingTransactionId
       ? app.portfolio.transactions.map((record) => (
@@ -1591,8 +1680,12 @@
     event.preventDefault();
     const rawCandidate = readTransactionForm();
     const validation = Logic.validateTransaction(rawCandidate);
-    if (!validation.valid) {
-      showTransactionErrors(validation.errors);
+    const submissionIssues = {
+      ...validation.errors,
+      ...validation.warnings,
+    };
+    if (Object.keys(submissionIssues).length) {
+      showTransactionErrors(submissionIssues);
       return;
     }
 
@@ -1827,7 +1920,10 @@
     const currency = options.currency;
     const gradientId = options.gradientId || "capital-market-area";
     if (!points.length) {
-      container.innerHTML = '<div class="chart-no-quote">No executed transactions to chart.</div>';
+      container.innerHTML = `
+        ${options.note ? `<p class="import-note">${escapeHtml(options.note)}</p>` : ""}
+        <div class="chart-no-quote">No current executed transactions to chart.</div>
+      `;
       return;
     }
 
@@ -1944,11 +2040,12 @@
 
   function renderHoldingChart(holding) {
     const publishedHistory = app.marketHistory.series?.[holding.key]?.points || [];
-    const dailyPoints = Logic.holdingDailySeries(holding, publishedHistory);
+    const asOf = new Date();
+    const dailyPoints = Logic.holdingDailySeries(holding, publishedHistory, { asOf });
     const usingDailyHistory = dailyPoints.length > 0;
     const points = usingDailyHistory
       ? dailyPoints
-      : Logic.holdingTimeline(holding, holding.currentQuote);
+      : Logic.holdingTimeline(holding, holding.currentQuote, { asOf });
     const firstPurchaseDate = holding.transactions.length
       ? Logic.canonicalDatetime(holding.transactions[0].executedAt).slice(0, 10)
       : "";
@@ -1969,6 +2066,11 @@
       note = "Invested capital is shown below. Daily history is not available for this instrument yet.";
     } else {
       note = "Showing transaction points because daily history has not loaded for this instrument.";
+    }
+    if (Logic.futureExecutedTransactions(holding.transactions, asOf).length) {
+      note = `The recorded execution date starts on ${formatDate(
+        firstPurchaseDate,
+      )} and is later than now. The position is preserved and quoted, but it is excluded from historical chart points until that execution time.`;
     }
 
     renderCapitalEvolutionChart($("holding-chart"), points, {
@@ -2276,17 +2378,30 @@
 
     const comparison = [...app.portfolio.transactions];
     const items = importedTransactions.map((transaction) => {
+      const dataQualityWarnings = Logic.isFutureExecutedTransaction(transaction, new Date())
+        ? [{
+          code: "future-executed",
+          message: `Executed on ${formatDateTime(
+            transaction.executedAt,
+          )}, which is in the future. The original date will be preserved, flagged, and excluded from chart history until then.`,
+        }]
+        : [];
       const exact = Logic.findExactDuplicates(transaction, comparison);
       if (exact.length) {
-        return { transaction, disposition: "exact", matches: exact };
+        return { transaction, disposition: "exact", matches: exact, dataQualityWarnings };
       }
       const conflicts = Logic.findIdentifierConflicts(transaction, comparison);
       if (conflicts.length) {
-        return { transaction, disposition: "conflict", matches: conflicts };
+        return { transaction, disposition: "conflict", matches: conflicts, dataQualityWarnings };
       }
       const near = Logic.findNearDuplicates(transaction, comparison);
       comparison.push(transaction);
-      return { transaction, disposition: near.length ? "near" : "new", matches: near };
+      return {
+        transaction,
+        disposition: near.length ? "near" : "new",
+        matches: near,
+        dataQualityWarnings,
+      };
     });
 
     const quoteUpdates = importedQuotes.filter((quote) => {
@@ -2302,6 +2417,7 @@
       nearCount: items.filter((item) => item.disposition === "near").length,
       newCount: items.filter((item) => item.disposition === "new").length,
       conflictCount: items.filter((item) => item.disposition === "conflict").length,
+      dataQualityCount: items.filter((item) => item.dataQualityWarnings.length).length,
     };
   }
 
@@ -2318,6 +2434,7 @@
         <div class="import-count"><strong>${plan.exactCount}</strong><span>Exact duplicates</span></div>
         <div class="import-count"><strong>${plan.nearCount}</strong><span>Likely near-duplicates</span></div>
         <div class="import-count"><strong>${plan.conflictCount}</strong><span>Identifier conflicts</span></div>
+        <div class="import-count import-count-warning"><strong>${plan.dataQualityCount}</strong><span>Data-quality warnings</span></div>
       </div>
       <p class="import-note">
         ${plan.quoteUpdates.length} newer ${
@@ -2335,6 +2452,17 @@
           Identifier conflicts are blocked because their ISIN is already assigned to a materially
           different company. Correct those records before importing.
         </p>
+      ` : ""}
+      ${plan.dataQualityCount ? `
+        <div class="import-quality-warning">
+          <strong>Review future-dated executed transactions</strong>
+          ${plan.items.filter((item) => item.dataQualityWarnings.length).map((item) => `
+            <p><b>${escapeHtml(item.transaction.company)}</b> — ${escapeHtml(
+              item.dataQualityWarnings[0].message,
+            )}</p>
+          `).join("")}
+          <p>Imported records are preserved and will be editable from the visible data-quality banner.</p>
+        </div>
       ` : ""}
     `;
     $("import-override-row").hidden = plan.nearCount === 0;
@@ -2374,6 +2502,9 @@
     const added = plan.items
       .filter((item) => item.disposition === "new" || (includeNear && item.disposition === "near"))
       .map((item) => item.transaction);
+    const addedFutureCount = added.filter(
+      (transaction) => Logic.isFutureExecutedTransaction(transaction, new Date()),
+    ).length;
     const transactions = [...app.portfolio.transactions, ...added];
     const sequence = Logic.validatePositionSequence(transactions);
     if (!sequence.valid) {
@@ -2390,7 +2521,13 @@
       quotes,
     }, `Imported ${added.length} ${
       added.length === 1 ? "transaction" : "transactions"
-    } and ${plan.quoteUpdates.length} ${plan.quoteUpdates.length === 1 ? "quote" : "quotes"}.`);
+    } and ${plan.quoteUpdates.length} ${plan.quoteUpdates.length === 1 ? "quote" : "quotes"}.${
+      addedFutureCount
+        ? ` ${addedFutureCount} future-dated executed ${
+          addedFutureCount === 1 ? "record is" : "records are"
+        } preserved and flagged for review.`
+        : ""
+    }`);
     if (success) {
       $("import-dialog").close();
       app.importPlan = null;
@@ -2468,8 +2605,18 @@
       if (["quantity", "unitPrice", "fees", "side", "currency"].includes(event.target.name)) {
         updateComputedTotal();
       }
+      if (["isin", "ticker"].includes(event.target.name)) {
+        updateInstrumentResolution({ apply: true });
+      } else if (event.target.name === "currency") {
+        updateInstrumentResolution();
+      }
     });
-    $("transaction-form").addEventListener("change", updateComputedTotal);
+    $("transaction-form").addEventListener("change", (event) => {
+      updateComputedTotal();
+      if (["isin", "ticker", "currency"].includes(event.target.name)) {
+        updateInstrumentResolution();
+      }
+    });
 
     document.querySelectorAll("[data-close-dialog]").forEach((button) => {
       button.addEventListener("click", () => closeDialog(button.dataset.closeDialog));
@@ -2513,6 +2660,12 @@
       }
       if (deleteButton) {
         requestDeleteTransaction(deleteButton.dataset.deleteTransaction);
+      }
+    });
+    $("data-quality-banner").addEventListener("click", (event) => {
+      const editButton = event.target.closest("[data-quality-edit-transaction]");
+      if (editButton) {
+        openTransactionDialog(editButton.dataset.qualityEditTransaction);
       }
     });
     $("confirm-delete-button").addEventListener("click", confirmDeleteTransaction);

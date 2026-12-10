@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   convertToEur,
@@ -64,6 +65,47 @@ test("converts USD and GBP quotes to EUR", () => {
   assert.equal(
     convertToEur({ sourcePrice: 50, sourceCurrency: "EUR" }, {}),
     50,
+  );
+});
+
+test("maps Coca-Cola as KO in USD and converts the market quote to EUR", async () => {
+  const config = JSON.parse(
+    await readFile(new URL("../quote-sources.json", import.meta.url), "utf8"),
+  );
+  const source = config.sources.find(
+    (candidate) => candidate.instrumentKey === "ISIN:US1912161007::EUR",
+  );
+  assert.deepEqual(
+    {
+      name: source?.name,
+      symbol: source?.symbol,
+      sourceCurrency: source?.sourceCurrency,
+    },
+    {
+      name: "The Coca-Cola Company",
+      symbol: "KO",
+      sourceCurrency: "USD",
+    },
+  );
+  const marketQuote = extractYahooQuote({
+    chart: {
+      result: [{
+        meta: {
+          symbol: "KO",
+          currency: "USD",
+          regularMarketPrice: 69.6,
+          regularMarketTime: 1_783_987_200,
+          exchangeName: "NYQ",
+          instrumentType: "EQUITY",
+        },
+        timestamp: [1_783_987_200],
+        indicators: { quote: [{ close: [69.6] }] },
+      }],
+    },
+  });
+  assert.equal(
+    convertToEur(marketQuote, { usdPerEur: 1.16 }),
+    60,
   );
 });
 
