@@ -231,7 +231,13 @@ export async function publishMarketData(options = {}) {
         "--",
         ...files,
       ])).stdout.trim().split("\n").filter(Boolean);
-      await git(worktree, ["commit", "-m", commitMessage(mode)]);
+      await git(worktree, [
+        "commit",
+        "-m",
+        commitMessage(mode),
+        "-m",
+        "Co-authored-by: Copilot App <223556219+Copilot@users.noreply.github.com>",
+      ]);
       const commitSha = (await git(worktree, ["rev-parse", "HEAD"])).stdout.trim();
       if (typeof options.beforePush === "function") {
         await options.beforePush({ attempt, worktree, commitSha });

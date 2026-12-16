@@ -134,6 +134,10 @@ test("quote publication retries on latest main without losing history", async (t
   assert.equal(generations, 2);
   assert.equal((await remoteJson(fixture.bare, "market-history.json")).version, 2);
   assert.equal((await remoteJson(fixture.bare, "quotes.json")).historyVersionSeen, 2);
+  assert.match(
+    await git(fixture.publisher, ["log", "-1", "--format=%B", result.commitSha]),
+    /Co-authored-by: Copilot App <223556219\+Copilot@users\.noreply\.github\.com>/,
+  );
 });
 
 test("history publication retries on latest main without losing quotes", async (t) => {
@@ -181,4 +185,8 @@ test("history publication retries on latest main without losing quotes", async (
   assert.equal(generations, 2);
   assert.equal((await remoteJson(fixture.bare, "quotes.json")).version, 2);
   assert.equal((await remoteJson(fixture.bare, "market-history.json")).quoteVersionSeen, 2);
+  assert.match(
+    await git(fixture.publisher, ["log", "-1", "--format=%B", result.commitSha]),
+    /Co-authored-by: Copilot App <223556219\+Copilot@users\.noreply\.github\.com>/,
+  );
 });
