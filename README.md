@@ -11,9 +11,9 @@ The app is published from [`sujithq/beursrally`](https://github.com/sujithq/beur
 the calculation tests and deploys the repository root through
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
 The account's verified custom-domain alias is also live at
-[quintelier.dev/beursrally](https://quintelier.dev/beursrally/).
-The separate [`Refresh market quotes`](.github/workflows/quotes.yml) workflow updates
-[`quotes.json`](quotes.json) on weekdays and can also be run manually.
+[beursrally.quintelier.dev](https://beursrally.quintelier.dev/).
+The [`Publish market data`](.github/workflows/market-data.yml) workflow serializes quote and
+history updates, then deploys the exact commit that contains the refreshed file.
 
 ## Open the app
 
@@ -70,10 +70,11 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
 - Known ISIN/ticker resolution normalizes The Coca-Cola Company (`US1912161007` / `KO`) to a USD
   market quote while preserving the broker's EUR-settled unit cost and EUR fees. Scheduled quotes
   and daily history therefore convert the market price to reporting EUR without repricing basis.
-- The feed is refreshed by [`.github/workflows/quotes.yml`](.github/workflows/quotes.yml) every
-  **5 minutes during 09:00–17:30 Europe/Brussels on weekdays** and through manual workflow dispatch.
-  A Brussels-time guard handles CET/CEST. The publisher writes and deploys only when a quote value,
-  stale state, or error set changes. Repeated
+- The feed is refreshed by [`.github/workflows/market-data.yml`](.github/workflows/market-data.yml)
+  every **5 minutes from 07:00–17:55 UTC on weekdays** and through an explicit manual `quotes`,
+  `history`, or `both` dispatch. Scheduled invocations no longer re-check runner wall-clock time, so
+  delayed jobs still perform the mode selected when they were scheduled. The publisher writes and
+  deploys only when a quote value, stale state, or error set changes. Repeated
   checks do not rewrite `checkedAt`, `fetchedAt`, or `asOf`; those file dates move only with a
   materially changed snapshot.
 - While the app is open, it checks `quotes.json` every **5 minutes** by default. The interval can be
@@ -86,7 +87,9 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   CORS; the five-minute server job supplies the fresh data without a proxy or API key.
 - The browser keeps the latest and previous distinct published prices in IndexedDB. Holdings show a
   green `↑`, red `↓`, or orange `→` with the percentage change from the prior published snapshot.
-- The app displays its local **last checked** time separately from the quote file's snapshot date.
+- The app displays **refresh attempted** separately from **data updated**. Published values whose
+  `asOf` or `fetchedAt` timestamp is more than 72 hours old are explicitly labeled stale, rather
+  than current. The last-known-good value remains available for valuation with a visible warning.
 - Automatic quote timestamps and stale states are shown in the dashboard. A refresh failure keeps the
   previous quote only when one exists and labels it stale.
 - A locally saved manual quote always takes precedence. The holding dialog and row can return that
@@ -109,8 +112,9 @@ browser CORS boundary, optional endpoint contract, and privacy guarantees.
 - The BNY Mellon Brazil Equity EUR A history uses the fund's BNY-hosted
   [FE Precision fund page](https://www.bny.com/investments/ch/de/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/)
   and its public NAV-history feed. Other listed instruments continue to use Yahoo's chart history.
-- [`.github/workflows/history.yml`](.github/workflows/history.yml) runs the history updater at
-  22:30 UTC on weekdays and redeploys only when `market-history.json` materially changes.
+- [`.github/workflows/market-data.yml`](.github/workflows/market-data.yml) runs the history mode at
+  22:30 UTC on weekdays and publishes it through the same serialized path as quotes. A non-fast-forward
+  push is never force-retried: generation restarts from fresh `main`, preserving the other data file.
 - USD historical prices are converted with the matching historical EUR/USD value; EUR listings stay
   in EUR. The chart filters the published series to the holding's first purchase date.
 - Runtime endpoint history is cached locally. A failed refresh retains last-known-good points and marks

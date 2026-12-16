@@ -108,6 +108,32 @@ test("manual quotes always override automatic cached quotes", () => {
   assert.equal(effective[key].source, "user");
 });
 
+test("marks published quotes stale from market and provider timestamps", () => {
+  const now = "2026-12-16T12:00:00.000Z";
+  assert.equal(
+    RuntimeMarket.publishedQuoteFreshness({
+      asOf: "2026-12-15T21:00:00.000Z",
+      fetchedAt: "2026-12-16T06:00:00.000Z",
+    }, now).stale,
+    false,
+  );
+  const stale = RuntimeMarket.publishedQuoteFreshness({
+    asOf: "2026-12-09T21:00:00.000Z",
+    fetchedAt: "2026-12-10T06:00:00.000Z",
+  }, now);
+  assert.equal(stale.stale, true);
+  assert.match(stale.reason, /market value is more than 72 hours old/);
+  assert.match(stale.reason, /provider snapshot is more than 72 hours old/);
+  assert.equal(
+    RuntimeMarket.publishedQuoteFreshness({
+      asOf: "2026-12-16T06:00:00.000Z",
+      fetchedAt: "2026-12-16T06:01:00.000Z",
+      stale: true,
+    }, now).stale,
+    true,
+  );
+});
+
 test("imports runtime catalog and market cache records without a static source", () => {
   const catalog = RuntimeMarket.normalizeCatalog([{
     key: "ISIN:GB0000000002",

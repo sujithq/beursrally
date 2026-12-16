@@ -1,0 +1,92 @@
+name: Publish market data
+
+on:
+  schedule:
+    - cron: "*/5 7-17 * * 1-5"
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Data to refresh
+        required: true
+        type: choice
+        default: quotes
+        options:
+          - quotes
+          - history
+          - both
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: market-data-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Refresh and publish market data
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out workflow
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Publish from latest main
+        id: publish
+        env:
+          MARKET_DATA_MODE: ${{ inputs.mode }}
+          MARKET_DATA_SCHEDULE: ${{ github.event.schedule }}
+        run: node scripts/publish-market-data.mjs
+
+      - name: Check out exact published commit
+        if: steps.publish.outputs.changed == 'true'
+        env:
+          PUBLISHED_SHA: ${{ steps.publish.outputs.commit_sha }}
+        run: |
+          test -n "$PUBLISHED_SHA"
+          git fetch --quiet origin "$PUBLISHED_SHA"
+          git checkout --quiet --detach "$PUBLISHED_SHA"
+          test "$(git rev-parse HEAD)" = "$PUBLISHED_SHA"
+
+      - name: Verify exact published commit
+        if: steps.publish.outputs.changed == 'true'
+        env:
+          PUBLISHED_SHA: ${{ steps.publish.outputs.commit_sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$PUBLISHED_SHA"
+          node --check logic.js
+          node --check storage.js
+          node --check market-runtime.js
+          node --check app.js
+
+      - name: Configure Pages
+        if: steps.publish.outputs.changed == 'true'
+        uses: actions/configure-pages@v5
+
+      - name: Upload exact commit
+        if: steps.publish.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Wait for artifact propagation
+        if: steps.publish.outputs.changed == 'true'
+        run: sleep 10
+
+      - name: Deploy exact commit
+        if: steps.publish.outputs.changed == 'true'
+        id: deployment
+        uses: actions/deploy-pages@v4

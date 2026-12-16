@@ -16,6 +16,7 @@
   const MAX_CANDIDATES = 20;
   const MAX_HISTORY_POINTS = 5_000;
   const PRICE_EPSILON = 1e-12;
+  const PUBLISHED_QUOTE_MAX_AGE_MS = 72 * 60 * 60 * 1_000;
 
   function cleanText(value, maximum = 240) {
     return String(value == null ? "" : value).trim().slice(0, maximum);
@@ -44,6 +45,42 @@
   function positiveNumber(value) {
     const number = Number(value);
     return Number.isFinite(number) && number > PRICE_EPSILON ? number : null;
+  }
+
+  function publishedQuoteFreshness(raw, now = Date.now()) {
+    const nowTime = new Date(now).getTime();
+    const currentTime = Number.isFinite(nowTime) ? nowTime : Date.now();
+    const asOf = canonicalDateTime(raw && raw.asOf, "");
+    const fetchedAt = canonicalDateTime(
+      raw && (raw.fetchedAt || raw.updatedAt || raw.checkedAt),
+      "",
+    );
+    const asOfTime = asOf ? new Date(asOf).getTime() : Number.NaN;
+    const fetchedTime = fetchedAt ? new Date(fetchedAt).getTime() : Number.NaN;
+    const reasons = [];
+    if (raw && (raw.stale === true || raw.status === "stale")) {
+      reasons.push("the provider marked the value stale");
+    }
+    if (!Number.isFinite(asOfTime)) {
+      reasons.push("the market timestamp is unavailable");
+    } else if (currentTime - asOfTime > PUBLISHED_QUOTE_MAX_AGE_MS) {
+      reasons.push("the market value is more than 72 hours old");
+    }
+    if (!Number.isFinite(fetchedTime)) {
+      reasons.push("the last provider update is unavailable");
+    } else if (currentTime - fetchedTime > PUBLISHED_QUOTE_MAX_AGE_MS) {
+      reasons.push("the provider snapshot is more than 72 hours old");
+    }
+    return {
+      stale: reasons.length > 0,
+      reason: reasons.join("; "),
+      asOf: asOf || "",
+      fetchedAt: fetchedAt || "",
+      asOfAgeMs: Number.isFinite(asOfTime) ? Math.max(0, currentTime - asOfTime) : null,
+      fetchedAgeMs: Number.isFinite(fetchedTime)
+        ? Math.max(0, currentTime - fetchedTime)
+        : null,
+    };
   }
 
   function sanitizeEvidenceUrl(value) {
@@ -789,6 +826,7 @@
     MARKET_CACHE_VERSION,
     REQUEST_TIMEOUT_MS,
     MAX_RESPONSE_LENGTH,
+    PUBLISHED_QUOTE_MAX_AGE_MS,
     cleanText,
     normalizeIsin,
     normalizeTicker,
@@ -810,6 +848,7 @@
     cacheQuotes,
     cacheHistories,
     effectiveQuotes,
+    publishedQuoteFreshness,
     validateEndpointUrl,
     sanitizeEvidenceUrl,
     resolverRequest,

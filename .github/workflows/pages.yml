@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - quotes.json
+      - market-history.json
   workflow_dispatch:
 
 permissions:
@@ -12,7 +15,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: market-data-publication
   cancel-in-progress: false
 
 jobs:
@@ -25,6 +28,8 @@ jobs:
     steps:
       - name: Check out
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -40,10 +45,12 @@ jobs:
           node --check scripts/quote-utils.mjs
           node --check scripts/update-quotes.mjs
           node --check scripts/update-market-history.mjs
+          node --check scripts/publish-market-data.mjs
           node tests.js
           node --test tests/quotes.test.mjs
           node --test tests/dialog-layout.test.mjs
           node --test tests/runtime-market.test.mjs
+          node --test tests/publisher.test.mjs
 
       - name: Configure Pages
         uses: actions/configure-pages@v5

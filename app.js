@@ -5,7 +5,7 @@
   const RuntimeMarket = window.RuntimeMarketData;
   const STORAGE_VERSION = 1;
   const BACKUP_FORMAT = "keystone-portfolio-backup";
-  const APP_BUILD_VERSION = "20261210-runtime-market";
+  const APP_BUILD_VERSION = "20261216-market-data-publisher";
   const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
   const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
@@ -328,6 +328,7 @@
         const currency = Logic.normalizeCurrency(rawHistoryQuote && rawHistoryQuote.currency);
         if (Number.isFinite(price) && price > 0 && key && /^[A-Z]{3}$/.test(currency)) {
           const previousPrice = Number(rawHistoryQuote.previousPrice);
+          const freshness = RuntimeMarket.publishedQuoteFreshness(rawHistoryQuote);
           quoteHistory[key] = {
             ...rawHistoryQuote,
             key,
@@ -340,6 +341,8 @@
               ? Number(rawHistoryQuote.direction)
               : 0,
             currency,
+            stale: rawHistoryQuote.stale === true || freshness.stale,
+            freshnessReason: freshness.reason,
           };
         }
       }
@@ -497,7 +500,8 @@
           instrumentKey: key,
           key,
           source: "published",
-          stale: quote.status === "stale",
+          stale: quote.status === "stale" ||
+            RuntimeMarket.publishedQuoteFreshness(quote).stale,
           runtime: true,
           provider: quote.provider,
         };
@@ -860,12 +864,14 @@
         direction: app.portfolio.preferences.holdingSortDirection,
       };
       if (Object.keys(app.publishedQuotes).length) {
+        const staleCount = Object.values(app.publishedQuotes)
+          .filter((quote) => quote.stale).length;
         app.quoteFeed = {
           ...app.quoteFeed,
-          status: "cached",
+          status: staleCount ? "partial" : "cached",
           checkedAt: app.portfolio.quoteHistory.checkedAt,
           sourceCount: Object.keys(app.publishedQuotes).length,
-          staleCount: Object.values(app.publishedQuotes).filter((quote) => quote.stale).length,
+          staleCount,
           errorCount: 0,
           message: "",
         };
@@ -885,13 +891,20 @@
     if (!key || !Number.isFinite(price) || price <= 0 || !/^[A-Z]{3}$/.test(currency)) {
       return null;
     }
+    const freshness = RuntimeMarket.publishedQuoteFreshness({
+      ...raw,
+      asOf: Logic.canonicalDatetime(raw.asOf) || "",
+      fetchedAt: Logic.canonicalDatetime(raw.fetchedAt || raw.checkedAt) || "",
+    });
     return {
       ...raw,
       key,
       price,
       currency,
       source: "published",
-      stale: raw.stale === true,
+      stale: raw.stale === true || freshness.stale,
+      freshnessReason: freshness.reason,
+      error: raw.error || (freshness.stale ? freshness.reason : ""),
       asOf: Logic.canonicalDatetime(raw.asOf) || fallbackCheckedAt,
       updatedAt: Logic.canonicalDatetime(raw.fetchedAt || raw.checkedAt) || fallbackCheckedAt,
     };
@@ -980,25 +993,33 @@
     );
 
     if (feed.status === "loading") {
-      status.textContent = "Checking published market quotes…";
+      status.textContent = "Checking published market quotes; the last checked and data updated times are tracked separately…";
       return;
     }
     if (feed.status === "ready") {
-      status.textContent = `${feed.sourceCount} published prices; snapshot ${
+      status.textContent = `${feed.sourceCount} current published prices. Data updated ${
         formatDateTime(feed.checkedAt)
-      }, last checked ${formatDateTime(feed.lastPolledAt)}. Checking every ${
+      }; refresh attempted ${formatDateTime(feed.lastPolledAt)}. Checking every ${
         app.portfolio.preferences.quoteRefreshMinutes
       } min while open.`;
       return;
     }
     if (feed.status === "cached") {
-      status.textContent = `${feed.sourceCount} cached prices ready. Checking the latest published snapshot…`;
+      status.textContent = `${feed.sourceCount} cached prices ready. Data updated ${
+        formatDateTime(feed.checkedAt)
+      }; checking for a newer published snapshot…`;
       return;
     }
     if (feed.status === "partial") {
-      status.textContent = `${feed.sourceCount - feed.staleCount} fresh, ${feed.staleCount} stale, ${
-        feed.errorCount
-      } unavailable. Manual quotes remain available.`;
+      status.textContent = `${feed.staleCount
+        ? `${feed.sourceCount - feed.staleCount} fresh, ${feed.staleCount} stale.`
+        : "The provider refresh was partial."} Data updated ${
+        formatDateTime(feed.checkedAt)
+      }; refresh attempted ${
+        feed.lastPolledAt ? formatDateTime(feed.lastPolledAt) : "in progress"
+      }. ${feed.errorCount} provider error${
+        feed.errorCount === 1 ? "" : "s"
+      }; stale values are not current. Manual quotes remain available.`;
       return;
     }
     status.textContent = feed.message ||
@@ -1033,7 +1054,10 @@
       if (!Array.isArray(payload.quotes)) {
         throw new Error("Quote feed has an invalid shape.");
       }
-      const checkedAt = Logic.canonicalDatetime(payload.checkedAt) || new Date().toISOString();
+      const checkedAt = Logic.canonicalDatetime(payload.checkedAt);
+      if (!checkedAt) {
+        throw new Error("Quote feed has no valid checkedAt timestamp.");
+      }
       const previousCheckedAt = app.quoteFeed.checkedAt;
       const staticQuotes = {};
       for (const raw of payload.quotes) {
@@ -1079,7 +1103,10 @@
         persistRuntimeMarketData(),
       ]);
       app.quoteFeed = {
-        status: payload.status === "partial" ? "partial" : "ready",
+        status: payload.status === "partial" ||
+          Object.values(quotes).some((quote) => quote.stale)
+          ? "partial"
+          : "ready",
         checkedAt,
         lastPolledAt: new Date().toISOString(),
         sourceCount: Object.keys(quotes).length,
@@ -1101,9 +1128,11 @@
       renderAll();
       if (announce) {
         if (previousCheckedAt === checkedAt) {
-          showToast(`No newer quote values yet. Last check: ${
+          showToast(`Refresh attempted; published data was unchanged. Data updated ${
+            formatDateTime(checkedAt)
+          }; last checked ${
             formatDateTime(app.quoteFeed.lastPolledAt)
-          }; snapshot: ${formatDateTime(checkedAt)}.`);
+          }.`, app.quoteFeed.status === "partial");
         } else {
           showToast(
             app.quoteFeed.status === "partial"
@@ -1129,6 +1158,8 @@
       app.quoteFeed = {
         ...app.quoteFeed,
         status: "unavailable",
+        staleCount: hadPublishedQuotes ? Object.keys(app.publishedQuotes).length : 0,
+        sourceCount: Object.keys(app.publishedQuotes).length,
         lastPolledAt: new Date().toISOString(),
         message: hadPublishedQuotes
           ? `Refresh failed; showing the last loaded prices. ${error.message}`
@@ -1533,15 +1564,29 @@
     const automaticQuoteCount = summary.holdings.filter(
       (holding) => holding.quote && holding.quote.source === "published",
     ).length;
+    const staleAutomaticQuoteCount = summary.holdings.filter(
+      (holding) => holding.quote &&
+        holding.quote.source === "published" &&
+        holding.quote.stale,
+    ).length;
     const manualQuoteCount = summary.pricedCount - automaticQuoteCount;
 
+    $("metric-market-label").textContent = staleAutomaticQuoteCount
+      ? "Estimated market value"
+      : "Market value";
     $("metric-market-value").textContent = hasMarketValue
       ? formatMoney(summary.marketValue, currency)
       : "—";
     $("metric-market-note").textContent = summary.holdingCount === 0
       ? "Add a quote to value your holdings."
       : hasMarketValue
-        ? `${summary.pricedCount} of ${summary.holdingCount} positions priced (${automaticQuoteCount} auto, ${manualQuoteCount} manual).`
+        ? `${summary.pricedCount} of ${summary.holdingCount} positions priced (${
+          automaticQuoteCount - staleAutomaticQuoteCount
+        } current auto, ${staleAutomaticQuoteCount} stale auto, ${
+          manualQuoteCount
+        } manual).${staleAutomaticQuoteCount
+          ? " Stale published values are retained, not current."
+          : ""}`
         : "No current quote has been added.";
 
     $("metric-invested").textContent = formatMoney(summary.investedCapital, currency);
@@ -1555,7 +1600,11 @@
     $("metric-return").classList.toggle("positive", hasMarketValue && summary.unrealizedGain >= 0);
     $("metric-return").classList.toggle("negative", hasMarketValue && summary.unrealizedGain < 0);
     $("metric-return-note").textContent = hasMarketValue
-      ? `${summary.unrealizedPercent >= 0 ? "+" : ""}${formatNumber(summary.unrealizedPercent, 2)}% on priced cost.`
+      ? `${summary.unrealizedPercent >= 0 ? "+" : ""}${
+        formatNumber(summary.unrealizedPercent, 2)
+      }% on priced cost.${staleAutomaticQuoteCount
+        ? " Includes stale published prices."
+        : ""}`
       : "Available after adding a quote.";
 
     $("metric-holdings").textContent = formatNumber(summary.holdingCount, 0);
@@ -1775,7 +1824,7 @@
         ${holdingSortHeader("shares", "Shares")}
         ${holdingSortHeader("average", "Avg. / break-even")}
         ${holdingSortHeader("capital", "Capital / value")}
-        ${holdingSortHeader("quote", "Current quote")}
+        ${holdingSortHeader("quote", "Quote")}
         ${holdingSortHeader("return", "Return", "holding-sort-return")}
         <span class="sr-only">Action</span>
       </div>
@@ -1856,8 +1905,11 @@
                   class="inline-quote-action"
                   type="button"
                   data-use-published-quote="${escapeHtml(holding.key)}"
-                  aria-label="Use scheduled quote for ${escapeHtml(holding.company)}"
-                >Use auto ${escapeHtml(formatHoldingPrice(
+                  aria-label="Use ${publishedQuote.stale ? "stale " : ""}scheduled quote for ${
+                    escapeHtml(holding.company)
+                  }"
+                >${publishedQuote.stale ? "Use stale auto" : "Use auto"} ${escapeHtml(
+                  formatHoldingPrice(
                   publishedQuote.price,
                   holding.currency,
                 ))}</button>
@@ -3082,7 +3134,9 @@
     );
     $("use-published-quote-button").hidden = !canUsePublishedQuote;
     $("use-published-quote-button").textContent = canUsePublishedQuote
-      ? `Use scheduled quote ${formatHoldingPrice(publishedQuote.price, holding.currency)}`
+      ? `Use ${publishedQuote.stale ? "stale " : ""}scheduled quote ${
+        formatHoldingPrice(publishedQuote.price, holding.currency)
+      }`
       : "Use scheduled quote";
 
     const unrealizedValue = holding.unrealizedGain == null
@@ -3099,7 +3153,9 @@
       ["Weighted avg. buy", formatPrice(holding.averageBuyPrice, holding.currency), "Excludes fees"],
       ["All-in break-even", formatPrice(holding.breakEven, holding.currency), "Includes buy fees"],
       ["Invested capital", formatMoney(holding.investedCapital, holding.currency), "Remaining cost basis"],
-      ["Current quote", holding.currentQuote == null
+      [holding.quote?.source === "published" && holding.quote.stale
+        ? "Stale quote"
+        : "Current quote", holding.currentQuote == null
         ? "—"
         : formatPrice(holding.currentQuote, holding.currency), holding.quote
         ? (holding.quote.source === "published"
@@ -3114,7 +3170,9 @@
             )} available`
             : ""}`)
         : "No quote"],
-      ["Current value", holding.currentValue == null
+      [holding.quote?.source === "published" && holding.quote.stale
+        ? "Estimated value"
+        : "Current value", holding.currentValue == null
         ? "—"
         : formatMoney(holding.currentValue, holding.currency), "Shares × quote"],
       ["Unrealized P/L", unrealizedValue, holding.unrealizedPercent == null
