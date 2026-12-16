@@ -17,6 +17,12 @@ Normal use does not require a backend. Unknown instruments can be saved with a m
 ticker, exchange/market, and quote currency, and a manual EUR quote always remains available.
 An optional HTTPS endpoint can provide automatic resolution and market data.
 
+Scheduled data can come from more than one provider. Exchange-listed instruments use Yahoo Finance.
+The BNY Mellon Brazil Equity Fund uses official NAV history from the BNY/FE Precision source linked
+in [`quote-sources.json`](../quote-sources.json), not an exchange-listed proxy. A source marked
+`securityType: "fund"` or `valuationType: "nav"` must never fall back to Yahoo Finance merely because
+a symbol exists.
+
 ## Endpoint configuration
 
 Store only an endpoint URL with no credentials, API key, token, username, password, fragment, or
@@ -37,7 +43,10 @@ timeout. The endpoint must allow CORS for the deployed app origin.
     "quoteSymbol": "ACME",
     "exchange": "NYSE",
     "market": "NYSE",
-    "quoteCurrency": "USD"
+    "quoteCurrency": "USD",
+    "securityType": "equity",
+    "instrumentType": "equity",
+    "valuationType": "market"
   }
 }
 ```
@@ -57,6 +66,9 @@ Return zero or more candidates:
       "exchange": "NYSE",
       "market": "NYSE",
       "quoteCurrency": "USD",
+      "securityType": "equity",
+      "instrumentType": "equity",
+      "valuationType": "market",
       "confidence": 0.99,
       "sourceUrl": "https://example.org/instruments/US0000000001"
     }
@@ -69,8 +81,10 @@ Ambiguous results are displayed for explicit selection; the client never silentl
 ### Quote request
 
 The `operation` is `quote`; its `instrument` contains canonical IDs, ticker/symbol, exchange, market,
-and quote currency, but omits descriptive company text. Return an already EUR-normalized price so
-browser-side portfolio calculations cannot mix settlement and market currencies:
+quote currency, security type, and valuation type, but omits descriptive company text. Return an
+already EUR-normalized price so browser-side portfolio calculations cannot mix settlement and market
+currencies. Funds carry `securityType: "fund"` and `valuationType: "nav"` with an actual NAV
+valuation date; ticker and exchange should be empty:
 
 ```json
 {
@@ -81,14 +95,19 @@ browser-side portfolio calculations cannot mix settlement and market currencies:
     "currency": "EUR",
     "sourcePrice": 46.1,
     "sourceCurrency": "USD",
-    "asOf": "2026-12-09T21:00:00.000Z"
+    "asOf": "2026-12-09T21:00:00.000Z",
+    "valuationDate": "2026-12-09",
+    "securityType": "equity",
+    "instrumentType": "equity",
+    "valuationType": "market"
   }
 }
 ```
 
 ### History request
 
-The `operation` is `history`. Return daily EUR-normalized closes:
+The `operation` is `history`. Return daily EUR-normalized closes for market securities or daily
+EUR-normalized NAV values for funds:
 
 ```json
 {
@@ -96,6 +115,9 @@ The `operation` is `history`. Return daily EUR-normalized closes:
   "instrumentId": "ISIN:US0000000001",
   "history": {
     "sourceCurrency": "USD",
+    "securityType": "equity",
+    "instrumentType": "equity",
+    "valuationType": "market",
     "generatedAt": "2026-12-09T23:00:00.000Z",
     "points": [
       {
@@ -114,6 +136,9 @@ The `operation` is `history`. Return daily EUR-normalized closes:
 - Responses are limited to 2 MB, 20 resolver candidates, and 5,000 history points.
 - Redirects are rejected and requests omit credentials.
 - A failed refresh retains the previous quote/history and marks it stale with the error.
+- A failed NAV refresh retains only a prior NAV-compatible value or official NAV history. It does
+  not reinterpret an exchange-listed proxy as fund NAV.
+- Published market values are stale after 72 hours; fund NAVs allow five calendar days.
 - A missing endpoint never blocks transaction entry, manual mapping, manual quote, import, or export.
 - A small serverless proxy is the production-grade option when automatic resolution is required, but
   provisioning one is intentionally outside this static app.

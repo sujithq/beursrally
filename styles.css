@@ -2185,12 +2185,13 @@
 
   .quote-form {
     display: grid;
-    grid-template-columns: minmax(130px, 1fr);
+    grid-template-columns: repeat(2, minmax(130px, 1fr));
     align-items: end;
     gap: 9px;
   }
 
   .quote-form-actions {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     justify-content: flex-end;

@@ -18,6 +18,19 @@
       company: "The Coca-Cola Company",
       marketCurrency: "USD",
       quoteSymbol: "KO",
+      securityType: "equity",
+      valuationType: "market",
+    },
+    {
+      isin: "IE00B23S7K36",
+      ticker: "",
+      company: "BNY Mellon Brazil Equity Fund EUR A Acc",
+      exchange: "",
+      market: "Fund / NAV",
+      marketCurrency: "EUR",
+      quoteSymbol: "",
+      securityType: "fund",
+      valuationType: "nav",
     },
   ];
 
@@ -41,11 +54,35 @@
     return cleanText(value).toUpperCase().replace(/\s+/g, "");
   }
 
+  function normalizeSecurityType(value) {
+    const normalized = cleanText(value).toLowerCase().replace(/[\s_-]+/g, "");
+    if (["fund", "mutualfund", "mutualfunds", "nav"].includes(normalized)) {
+      return "fund";
+    }
+    if (["etf", "exchangefund", "exchangetradedfund"].includes(normalized)) {
+      return "etf";
+    }
+    if (["equity", "stock", "share", "shares"].includes(normalized)) {
+      return "equity";
+    }
+    return "unknown";
+  }
+
+  function normalizeValuationType(value, securityType) {
+    const normalized = cleanText(value).toLowerCase();
+    return ["nav", "fund-nav"].includes(normalized) ||
+      normalizeSecurityType(securityType) === "fund"
+      ? "nav"
+      : "market";
+  }
+
   function resolveInstrument(candidate) {
     const isin = normalizeIsin(candidate && candidate.isin);
     const ticker = normalizeTicker(candidate && candidate.ticker);
     const byIsin = INSTRUMENT_CATALOG.find((instrument) => instrument.isin === isin) || null;
-    const byTicker = INSTRUMENT_CATALOG.find((instrument) => instrument.ticker === ticker) || null;
+    const byTicker = ticker
+      ? INSTRUMENT_CATALOG.find((instrument) => instrument.ticker === ticker) || null
+      : null;
     const instrument = byIsin || byTicker;
     if (!instrument) {
       return null;
@@ -68,6 +105,11 @@
       ticker: resolved.ticker,
       isin: resolved.isin,
       currency: resolved.marketCurrency,
+      exchange: resolved.exchange || "",
+      market: resolved.market || "",
+      quoteSymbol: resolved.quoteSymbol || "",
+      securityType: resolved.securityType,
+      valuationType: resolved.valuationType,
     };
   }
 
@@ -329,6 +371,18 @@
     const normalizedMarketCurrency = resolved && !resolved.conflict
       ? resolved.marketCurrency
       : enteredCurrency;
+    const securityType = normalizeSecurityType(
+      resolved && !resolved.conflict
+        ? resolved.securityType
+        : transaction.securityType || transaction.instrumentType,
+    );
+    const valuationType = normalizeValuationType(
+      resolved && !resolved.conflict ? resolved.valuationType : transaction.valuationType,
+      securityType,
+    );
+    const normalizedExchange = securityType === "fund"
+      ? ""
+      : normalizeExchange(transaction.exchange);
 
     if (!company) {
       errors.company = "Enter a company or instrument name.";
@@ -395,9 +449,14 @@
         isin,
         ticker,
         executedAt: date,
-        exchange: normalizeExchange(transaction.exchange),
-        market: cleanText(transaction.market),
-        quoteSymbol: normalizeTicker(transaction.quoteSymbol),
+        exchange: normalizedExchange,
+        market: securityType === "fund" ? "Fund / NAV" : cleanText(transaction.market),
+        quoteSymbol: securityType === "fund"
+          ? ""
+          : normalizeTicker(transaction.quoteSymbol),
+        securityType,
+        instrumentType: securityType,
+        valuationType,
         side,
         status,
         quantity,
@@ -524,6 +583,10 @@
         exchange: latest.exchange || "",
         market: latest.market || "",
         quoteSymbol: latest.quoteSymbol || latest.ticker || "",
+        securityType: latest.securityType || "unknown",
+        instrumentType: latest.securityType || "unknown",
+        valuationType: latest.valuationType ||
+          (latest.securityType === "fund" ? "nav" : "market"),
         marketCurrency: latest.currency,
         currency: settlementCurrency(latest),
         shares: state.shares,
@@ -917,6 +980,8 @@
     normalizeIsin,
     normalizeTicker,
     normalizeExchange,
+    normalizeSecurityType,
+    normalizeValuationType,
     settlementCurrency,
     feesCurrency,
     instrumentIdentifier,

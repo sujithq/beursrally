@@ -1,16 +1,16 @@
 import { readFile, writeFile } from "node:fs/promises";
 import {
   convertToEur,
-  extractFePrecisionHistory,
   extractYahooHistory,
 } from "./quote-utils.mjs";
+import { fetchFePrecisionHistory as fetchFundHistory } from "./fe-precision.mjs";
 
 const rootUrl = new URL("../", import.meta.url);
 const sourceConfigUrl = new URL("quote-sources.json", rootUrl);
 const outputUrl = new URL("market-history.json", rootUrl);
 const yahooBase = "https://query1.finance.yahoo.com/v8/finance/chart/";
 const userAgent = "KeystonePortfolioHistoryFeed/1.0";
-const HISTORY_START = "2026-11-17";
+const HISTORY_START = "2026-11-09";
 const INCREMENTAL_LOOKBACK_DAYS = 14;
 
 function sleep(milliseconds) {
@@ -57,81 +57,39 @@ async function fetchYahooHistory(symbol, fromDate) {
   throw lastError;
 }
 
-function fePrecisionDate(value) {
-  const date = dateAtUtcMidnight(value);
-  return new Intl.DateTimeFormat("en-US", {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(date).replaceAll(",", "");
+function fundProviderConfig(source) {
+  return source.nav || source.history || null;
 }
 
-async function fetchFePrecisionHistory(source, fromDate) {
-  const history = source.history;
-  const request = {
-    GrsProjectId: history.projectId,
-    ProjectName: history.projectName,
-    ToolId: history.toolId,
-    LanguageId: history.languageId,
-    LanguageCode: history.languageCode,
-    OverrideDocumentCountryCode: null,
-    forSaleIn: "",
-    FSIexclCT: "",
-    UnitHistoryFilters: {
-      CitiCode: history.citiCode,
-      Universe: history.universe,
-      TypeCode: history.typeCode,
-      BaseCurrency: history.baseCurrency,
-      PriceType: history.priceType,
-      TimePeriod: null,
-      StartDate: fePrecisionDate(fromDate),
-      EndDate: fePrecisionDate(new Date()),
-    },
-  };
-  const url = new URL(history.historyUrl);
-  url.searchParams.set("jsonString", JSON.stringify(request));
-  let lastError;
+function sourceSecurityType(source) {
+  return source.securityType || source.instrumentType || "unknown";
+}
 
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    try {
-      const response = await fetch(url, {
-        headers: {
-          "User-Agent": userAgent,
-          "Accept": "application/json",
-        },
-        signal: AbortSignal.timeout(30_000),
-      });
-      if (!response.ok) {
-        throw new Error(
-          `${history.provider} history returned HTTP ${response.status} for ${history.citiCode}`,
-        );
-      }
-      return {
-        ...extractFePrecisionHistory(await response.json()),
-        provider: history.provider,
-        symbol: history.citiCode,
-        sourceUrl: history.sourceUrl,
-      };
-    } catch (error) {
-      lastError = error;
-      if (attempt < 3) {
-        await sleep(attempt * 750);
-      }
-    }
-  }
+function sourceValuationType(source) {
+  return source.valuationType || (sourceSecurityType(source) === "fund" ? "nav" : "market");
+}
 
-  throw lastError;
+function isFundSource(source) {
+  return sourceSecurityType(source) === "fund" || sourceValuationType(source) === "nav";
 }
 
 function historyProviderFor(source) {
-  return source.history?.provider || "yahoo-finance";
+  return fundProviderConfig(source)?.provider ||
+    (isFundSource(source) ? "fund-nav-unconfigured" : "yahoo-finance");
 }
 
 async function fetchSourceHistory(source, fromDate) {
-  if (source.history?.provider === "bny-fe-precision") {
-    return fetchFePrecisionHistory(source, fromDate);
+  const provider = fundProviderConfig(source);
+  if (isFundSource(source)) {
+    if (sourceSecurityType(source) !== "fund" ||
+      !provider ||
+      provider.provider !== "bny-fe-precision") {
+      throw new Error(`No supported NAV provider is configured for fund ${source.instrumentKey}`);
+    }
+    return fetchFundHistory(provider, fromDate, { userAgent });
+  }
+  if (!source.symbol) {
+    throw new Error(`No market symbol is configured for ${source.instrumentKey}`);
   }
   return fetchYahooHistory(source.symbol, fromDate);
 }
@@ -216,13 +174,17 @@ function quoteSeriesChanged(previousSeries, nextPoints, status, errorMessages, h
 const config = JSON.parse(await readFile(sourceConfigUrl, "utf8"));
 const previous = await loadPreviousHistory();
 const previousSeries = previous?.series || {};
+const previousHistoryStart = String(previous?.historyStart || "");
+const historyStartExpanded = Boolean(
+  previousHistoryStart && previousHistoryStart > HISTORY_START
+);
 const checkedAt = new Date().toISOString();
 
 const fxStarts = [
-  previousSeries["FX:EURUSD=X"]?.points?.length
+  !historyStartExpanded && previousSeries["FX:EURUSD=X"]?.points?.length
     ? fromDateForSeries(previousSeries["FX:EURUSD=X"])
     : HISTORY_START,
-  previousSeries["FX:GBPEUR=X"]?.points?.length
+  !historyStartExpanded && previousSeries["FX:GBPEUR=X"]?.points?.length
     ? fromDateForSeries(previousSeries["FX:GBPEUR=X"])
     : HISTORY_START,
 ];
@@ -255,7 +217,8 @@ for (const source of config.sources) {
   const providerChanged = oldSeries?.historyProvider
     ? oldSeries.historyProvider !== historyProvider
     : historyProvider !== "yahoo-finance";
-  const fromDate = providerChanged || !oldSeries
+  const requiresFullBackfill = providerChanged || historyStartExpanded;
+  const fromDate = requiresFullBackfill || !oldSeries
     ? HISTORY_START
     : fromDateForSeries(oldSeries);
   try {
@@ -285,12 +248,23 @@ for (const source of config.sources) {
       currency: config.targetCurrency,
       historyProvider: refreshed.provider,
       sourceUrl: refreshed.sourceUrl || null,
+      instrumentType: sourceSecurityType(source),
+      securityType: sourceSecurityType(source),
+      valuationType: sourceValuationType(source),
       status: "complete",
       rawPoints: candidates,
       points: convertedPoints,
       lastDate: convertedPoints.at(-1).date,
     };
-    materialChange = quoteSeriesChanged(
+    const metadataChanged = oldSeries?.name !== nextSeries.name ||
+      oldSeries?.symbol !== nextSeries.symbol ||
+      oldSeries?.sourceCurrency !== nextSeries.sourceCurrency ||
+      oldSeries?.currency !== nextSeries.currency ||
+      oldSeries?.instrumentType !== nextSeries.instrumentType ||
+      oldSeries?.securityType !== nextSeries.securityType ||
+      oldSeries?.valuationType !== nextSeries.valuationType ||
+      oldSeries?.sourceUrl !== nextSeries.sourceUrl;
+    materialChange = metadataChanged || quoteSeriesChanged(
       oldSeries,
       convertedPoints,
       "complete",
@@ -300,20 +274,29 @@ for (const source of config.sources) {
     series[source.instrumentKey] = nextSeries;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    const historySymbol = source.history?.citiCode || source.symbol;
+    const historySymbol = fundProviderConfig(source)?.citiCode || source.symbol;
     errors.push({
       instrumentKey: source.instrumentKey,
       symbol: historySymbol,
       message,
     });
     console.error(`History refresh failed for ${historySymbol}: ${message}`);
-    if (oldSeries) {
+    const compatibleOldSeries = !isFundSource(source) ||
+      oldSeries?.securityType === "fund" ||
+      oldSeries?.valuationType === "nav" ||
+      oldSeries?.historyProvider === fundProviderConfig(source)?.provider;
+    if (oldSeries && compatibleOldSeries) {
       series[source.instrumentKey] = {
         ...oldSeries,
+        instrumentType: sourceSecurityType(source),
+        securityType: sourceSecurityType(source),
+        valuationType: sourceValuationType(source),
         status: "stale",
         error: message,
       };
       materialChange = oldSeries.status !== "stale" || oldSeries.error !== message || materialChange;
+    } else if (oldSeries) {
+      materialChange = true;
     }
   }
 }

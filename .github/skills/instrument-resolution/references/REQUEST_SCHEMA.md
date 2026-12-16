@@ -14,6 +14,9 @@
     "exchange": "NYSE",
     "market": "NYSE",
     "quoteCurrency": "USD",
+    "securityType": "equity",
+    "instrumentType": "equity",
+    "valuationType": "market",
     "candidates": []
   },
   "reason": "No exact local or endpoint match",
@@ -34,7 +37,7 @@ account identifiers, or other personal financial fields.
 ```json
 {
   "format": "keystone-instrument-catalog",
-  "version": 1,
+  "version": 2,
   "reviewedAt": "2026-12-10T08:30:00.000Z",
   "instrumentCatalog": [
     {
@@ -47,6 +50,9 @@ account identifiers, or other personal financial fields.
       "market": "NYSE",
       "company": "Fabrikam Industrial",
       "quoteCurrency": "USD",
+      "securityType": "equity",
+      "instrumentType": "equity",
+      "valuationType": "market",
       "provider": "agent-reviewed",
       "status": "resolved",
       "confidence": 0.99,
@@ -72,3 +78,8 @@ account identifiers, or other personal financial fields.
 
 For an ambiguous result, set `status` to `ambiguous`, provide normalized `candidates`, and include
 `ambiguityReason`. Never choose a candidate on behalf of the user.
+
+Catalog `securityType` values are `equity`, `etf`, `fund`, or `unknown`. `valuationType` is `market`
+for exchange securities and `nav` for open-ended funds. A fund mapping keyed by ISIN leaves `ticker`,
+`quoteSymbol`, and `exchange` empty and may set `market` to `Fund / NAV`; do not substitute an
+exchange listing for an official fund valuation source.

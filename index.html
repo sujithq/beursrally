@@ -10,7 +10,7 @@
   >
   <title>Keystone Portfolio</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=20261216-market-data-publisher">
+  <link rel="stylesheet" href="styles.css?v=20261216-fund-nav">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true" width="0" height="0">
@@ -437,6 +437,17 @@
               <small class="field-error" data-error-for="company"></small>
             </label>
             <label class="field">
+              <span>Security type</span>
+              <select id="transaction-security-type" name="securityType">
+                <option value="unknown">Unknown / not sure</option>
+                <option value="equity">Equity / stock</option>
+                <option value="etf">ETF</option>
+                <option value="fund">Open-ended fund / NAV</option>
+              </select>
+              <small class="field-hint">Funds use daily NAV semantics; unknown instruments are never assumed to be equities.</small>
+              <small class="field-error" data-error-for="securityType"></small>
+            </label>
+            <label class="field">
               <span>Ticker</span>
               <input id="transaction-ticker" name="ticker" type="text" maxlength="24" autocomplete="off" placeholder="AKAM">
               <small class="field-error" data-error-for="ticker"></small>
@@ -451,7 +462,7 @@
             <label class="field">
               <span>Exchange / market</span>
               <input id="transaction-exchange" name="exchange" type="text" maxlength="80" autocomplete="off" placeholder="NYSE, XETRA, Euronext Brussels">
-              <small class="field-hint">Used to disambiguate the same ticker on different markets.</small>
+              <small class="field-hint" id="transaction-exchange-hint">Used to disambiguate the same ticker on different markets.</small>
               <small class="field-error" data-error-for="exchange"></small>
             </label>
           </div>
@@ -512,7 +523,7 @@
               <small class="field-error" data-error-for="unitPrice"></small>
             </label>
             <label class="field">
-              <span>Market currency</span>
+              <span id="transaction-currency-label">Market currency</span>
               <select id="transaction-currency" name="currency">
                 <option value="EUR">EUR — Euro</option>
                 <option value="USD">USD — US dollar</option>
@@ -535,10 +546,20 @@
               <small class="field-error" data-error-for="fees"></small>
             </label>
             <label class="field">
-              <span>Manual quote (EUR, optional)</span>
+              <span id="transaction-manual-quote-label">Manual quote (EUR, optional)</span>
               <input id="transaction-manual-quote" name="manualQuote" type="number" inputmode="decimal" min="0" step="any">
-              <small class="field-hint">Use only when an automatic quote is unavailable.</small>
+              <small class="field-hint" id="transaction-manual-quote-hint">Use only when an automatic quote is unavailable.</small>
               <small class="field-error" data-error-for="manualQuote"></small>
+            </label>
+            <label class="field" id="transaction-manual-valuation-date-row" hidden>
+              <span>NAV valuation date</span>
+              <input
+                id="transaction-manual-quote-valuation-date"
+                name="manualQuoteValuationDate"
+                type="date"
+              >
+              <small class="field-hint">Required when entering a manual fund NAV.</small>
+              <small class="field-error" data-error-for="manualQuoteValuationDate"></small>
             </label>
           </div>
           <div class="computed-total" aria-live="polite">
@@ -613,13 +634,19 @@
         <div>
           <p class="eyebrow">Manual override</p>
           <h3 id="quote-form-heading">Update current quote</h3>
-          <p class="section-copy">Scheduled quotes update automatically. Saving here creates a local manual override without changing purchase records.</p>
+          <p class="section-copy" id="quote-form-copy">Scheduled quotes update automatically. Saving here creates a local manual override without changing purchase records.</p>
         </div>
         <form class="quote-form" id="quote-form" novalidate>
           <label class="field">
-            <span>Quote per share <strong id="quote-currency-label">EUR</strong></span>
+            <span><span id="quote-value-label">Quote per share</span> <strong id="quote-currency-label">EUR</strong></span>
             <input id="holding-quote" type="number" min="0" step="any" inputmode="decimal" required>
             <small class="field-error" id="quote-error"></small>
+          </label>
+          <label class="field">
+            <span id="quote-date-label">Valuation date</span>
+            <input id="holding-quote-date" type="date">
+            <small class="field-hint">Use the dated NAV or market value, not today's entry date, when applicable.</small>
+            <small class="field-error" id="quote-date-error"></small>
           </label>
           <div class="quote-form-actions">
             <button class="button button-secondary" type="button" id="use-published-quote-button" hidden>
@@ -685,9 +712,9 @@
     <div class="noscript-warning">Keystone requires JavaScript to calculate and save your portfolio.</div>
   </noscript>
 
-  <script src="logic.js?v=20261216-market-data-publisher"></script>
-  <script src="storage.js?v=20261216-market-data-publisher"></script>
-  <script src="market-runtime.js?v=20261216-market-data-publisher"></script>
-  <script src="app.js?v=20261216-market-data-publisher"></script>
+  <script src="logic.js?v=20261216-fund-nav"></script>
+  <script src="storage.js?v=20261216-fund-nav"></script>
+  <script src="market-runtime.js?v=20261216-fund-nav"></script>
+  <script src="app.js?v=20261216-fund-nav"></script>
 </body>
 </html>

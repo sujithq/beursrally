@@ -5,7 +5,7 @@
   const RuntimeMarket = window.RuntimeMarketData;
   const STORAGE_VERSION = 1;
   const BACKUP_FORMAT = "keystone-portfolio-backup";
-  const APP_BUILD_VERSION = "20261216-market-data-publisher";
+  const APP_BUILD_VERSION = "20261216-fund-nav";
   const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
   const QUOTE_REFRESH_OPTIONS = [5, 10, 30, 60];
   const DEFAULT_QUOTE_REFRESH_MINUTES = 5;
@@ -243,6 +243,27 @@
     );
   }
 
+  function isFundValuation(record) {
+    return RuntimeMarket.normalizeSecurityType(
+      record?.securityType || record?.instrumentType,
+    ) === "fund" ||
+      RuntimeMarket.normalizeValuationType(record?.valuationType, record?.securityType) === "nav";
+  }
+
+  function securityTypeLabel(value) {
+    const type = RuntimeMarket.normalizeSecurityType(value);
+    if (type === "fund") {
+      return "Fund / NAV";
+    }
+    if (type === "etf") {
+      return "ETF";
+    }
+    if (type === "equity") {
+      return "Equity";
+    }
+    return "Unknown security type";
+  }
+
   function transactionById(id) {
     return app.portfolio.transactions.find((transaction) => transaction.id === id);
   }
@@ -256,6 +277,16 @@
       exchange: RuntimeMarket.cleanText(raw.exchange, 80),
       market: RuntimeMarket.cleanText(raw.market, 80),
       quoteSymbol: Logic.normalizeTicker(raw.quoteSymbol),
+      securityType: RuntimeMarket.normalizeSecurityType(
+        raw.securityType || raw.instrumentType,
+      ),
+      instrumentType: RuntimeMarket.normalizeSecurityType(
+        raw.securityType || raw.instrumentType,
+      ),
+      valuationType: RuntimeMarket.normalizeValuationType(
+        raw.valuationType,
+        raw.securityType || raw.instrumentType,
+      ),
       executedAt: raw.executedAt,
       side: Logic.cleanText(raw.side).toLowerCase(),
       status: Logic.cleanText(raw.status).toLowerCase(),
@@ -315,6 +346,21 @@
             price,
             currency: Logic.normalizeCurrency(rawQuote.currency),
             source: rawQuote.source === "example" ? "example" : "user",
+            securityType: RuntimeMarket.normalizeSecurityType(
+              rawQuote.securityType || rawQuote.instrumentType,
+            ),
+            instrumentType: RuntimeMarket.normalizeSecurityType(
+              rawQuote.securityType || rawQuote.instrumentType,
+            ),
+            valuationType: RuntimeMarket.normalizeValuationType(
+              rawQuote.valuationType,
+              rawQuote.securityType || rawQuote.instrumentType,
+            ),
+            valuationDate: /^\d{4}-\d{2}-\d{2}$/.test(
+              RuntimeMarket.cleanText(rawQuote.valuationDate, 10),
+            )
+              ? rawQuote.valuationDate
+              : Logic.canonicalDatetime(rawQuote.asOf).slice(0, 10),
             updatedAt: rawQuote.updatedAt || new Date().toISOString(),
           };
         }
@@ -423,6 +469,9 @@
         exchange: resolved.exchange || "",
         market: resolved.market || "",
         quoteCurrency: resolved.marketCurrency,
+        securityType: resolved.securityType,
+        instrumentType: resolved.securityType,
+        valuationType: resolved.valuationType,
         provider: "static-catalog",
         status: "resolved",
         confidence: 1,
@@ -443,15 +492,25 @@
     if (!mapping || !["resolved", "manual"].includes(mapping.status)) {
       return { ...transaction };
     }
+    const fund = isFundValuation(mapping);
     return {
       ...transaction,
       company: mapping.company || transaction.company,
-      ticker: mapping.ticker || transaction.ticker,
+      ticker: fund ? mapping.ticker || "" : mapping.ticker || transaction.ticker,
       isin: mapping.isin || transaction.isin,
-      exchange: mapping.exchange || transaction.exchange || "",
-      market: mapping.market || transaction.market || "",
-      quoteSymbol: mapping.quoteSymbol || transaction.quoteSymbol || mapping.ticker || "",
+      exchange: fund ? "" : mapping.exchange || transaction.exchange || "",
+      market: fund ? "Fund / NAV" : mapping.market || transaction.market || "",
+      quoteSymbol: fund
+        ? ""
+        : mapping.quoteSymbol || transaction.quoteSymbol || mapping.ticker || "",
       currency: mapping.quoteCurrency || transaction.currency,
+      securityType: mapping.securityType || transaction.securityType || "unknown",
+      instrumentType: mapping.securityType ||
+        transaction.securityType ||
+        transaction.instrumentType ||
+        "unknown",
+      valuationType: mapping.valuationType || transaction.valuationType ||
+        (fund ? "nav" : "market"),
     };
   }
 
@@ -483,6 +542,9 @@
           ticker: mapped.ticker,
           exchange: mapped.exchange || "",
           company: mapped.company,
+          securityType: mapped.securityType || output[oldKey].securityType,
+          instrumentType: mapped.securityType || output[oldKey].instrumentType,
+          valuationType: mapped.valuationType || output[oldKey].valuationType,
         };
       }
     }
@@ -529,7 +591,11 @@
           sourceCurrency: history.sourceCurrency,
           currency: "EUR",
           historyProvider: history.provider,
-          sourceUrl: null,
+          sourceUrl: history.sourceUrl || null,
+          securityType: history.securityType,
+          instrumentType: history.instrumentType,
+          valuationType: history.valuationType,
+          error: history.error || "",
           status: history.status,
           points: history.points.map((point) => ({
             date: point.date,
@@ -643,6 +709,9 @@
       exchange: mapping.exchange,
       market: mapping.market,
       quoteCurrency: mapping.quoteCurrency,
+      securityType: mapping.securityType,
+      instrumentType: mapping.securityType,
+      valuationType: mapping.valuationType,
     };
     const results = await Promise.allSettled([
       RuntimeMarket.requestEndpoint(endpoint.url, "quote", instrument),
@@ -907,6 +976,21 @@
       error: raw.error || (freshness.stale ? freshness.reason : ""),
       asOf: Logic.canonicalDatetime(raw.asOf) || fallbackCheckedAt,
       updatedAt: Logic.canonicalDatetime(raw.fetchedAt || raw.checkedAt) || fallbackCheckedAt,
+      securityType: RuntimeMarket.normalizeSecurityType(
+        raw.securityType || raw.instrumentType,
+      ),
+      instrumentType: RuntimeMarket.normalizeSecurityType(
+        raw.securityType || raw.instrumentType,
+      ),
+      valuationType: RuntimeMarket.normalizeValuationType(
+        raw.valuationType,
+        raw.securityType || raw.instrumentType,
+      ),
+      valuationDate: /^\d{4}-\d{2}-\d{2}$/.test(
+        RuntimeMarket.cleanText(raw.valuationDate, 10),
+      )
+        ? raw.valuationDate
+        : (Logic.canonicalDatetime(raw.asOf) || fallbackCheckedAt).slice(0, 10),
     };
   }
 
@@ -1083,6 +1167,11 @@
           provider: quote.provider || "static-snapshot",
           status: quote.stale ? "stale" : "ready",
           error: quote.error || "",
+          sourceUrl: quote.sourceUrl || "",
+          securityType: quote.securityType,
+          instrumentType: quote.instrumentType,
+          valuationType: quote.valuationType,
+          valuationDate: quote.valuationDate,
           updatedAt: quote.updatedAt || checkedAt,
         },
         provider: quote.provider || "static-snapshot",
@@ -1215,6 +1304,10 @@
           sourceCurrency: row.sourceCurrency,
           status: row.status === "stale" ? "stale" : "ready",
           error: row.error || "",
+          sourceUrl: row.sourceUrl || "",
+          securityType: row.securityType || row.instrumentType,
+          instrumentType: row.securityType || row.instrumentType,
+          valuationType: row.valuationType,
           generatedAt: payload.generatedAt,
           updatedAt: payload.generatedAt,
         },
@@ -1821,10 +1914,10 @@
     const header = `
       <div class="holding-row is-header" role="row">
         ${holdingSortHeader("instrument", "Instrument")}
-        ${holdingSortHeader("shares", "Shares")}
+        ${holdingSortHeader("shares", "Quantity")}
         ${holdingSortHeader("average", "Avg. / break-even")}
         ${holdingSortHeader("capital", "Capital / value")}
-        ${holdingSortHeader("quote", "Quote")}
+        ${holdingSortHeader("quote", "Quote / NAV")}
         ${holdingSortHeader("return", "Return", "holding-sort-return")}
         <span class="sr-only">Action</span>
       </div>
@@ -1840,17 +1933,20 @@
           holding.currency,
         )}`;
       const quoteDate = holding.quote && (holding.quote.asOf || holding.quote.updatedAt);
+      const fund = isFundValuation(holding);
       const runtimeFailure = app.marketCache[holding.instrumentId]?.status === "unavailable";
       const quoteSubtext = !holding.quote
         ? runtimeFailure
           ? "Auto unavailable · manual quote required"
           : "Set quote"
         : holding.quote.source === "published"
-          ? `${holding.quote.stale ? "Auto stale" : "Auto"} · ${[
+          ? `${holding.quote.stale ? "Stale " : ""}${
+            fund ? "Fund NAV" : "Auto quote"
+          } · ${[
             holding.quote.provider,
             formatDate(quoteDate),
           ].filter(Boolean).join(" · ")}`
-          : `Manual · ${formatDate(quoteDate)}`;
+          : `${fund ? "Manual NAV" : "Manual quote"} · ${formatDate(quoteDate)}`;
       const manualQuote = app.portfolio.quotes[holding.key];
       const publishedQuote = app.publishedQuotes[holding.key];
       const canUsePublishedQuote = Boolean(
@@ -1858,7 +1954,9 @@
         manualQuote.source === "user" &&
         publishedQuote
       );
-      const marketLabel = holding.marketCurrency &&
+      const marketLabel = fund
+        ? `Fund / NAV · ${holding.currency}`
+        : holding.marketCurrency &&
         holding.marketCurrency !== holding.currency
         ? `${holding.marketCurrency} market · ${holding.currency}`
         : holding.currency;
@@ -1877,7 +1975,7 @@
               ].filter(Boolean).join(" · "))}</small>
             </span>
           </div>
-          <div class="holding-cell" data-label="Shares">
+          <div class="holding-cell" data-label="Quantity">
             <strong>${formatNumber(holding.shares, 4)}</strong>
             <small>owned</small>
           </div>
@@ -1905,10 +2003,14 @@
                   class="inline-quote-action"
                   type="button"
                   data-use-published-quote="${escapeHtml(holding.key)}"
-                  aria-label="Use ${publishedQuote.stale ? "stale " : ""}scheduled quote for ${
+                  aria-label="Use ${publishedQuote.stale ? "stale " : ""}${
+                    isFundValuation(publishedQuote) ? "published NAV" : "scheduled quote"
+                  } for ${
                     escapeHtml(holding.company)
                   }"
-                >${publishedQuote.stale ? "Use stale auto" : "Use auto"} ${escapeHtml(
+                >${publishedQuote.stale ? "Use stale " : "Use "}${
+                  isFundValuation(publishedQuote) ? "NAV" : "auto"
+                } ${escapeHtml(
                   formatHoldingPrice(
                   publishedQuote.price,
                   holding.currency,
@@ -2296,6 +2398,9 @@
     form.elements.ticker.value = existing ? existing.ticker : "";
     form.elements.isin.value = existing ? existing.isin : "";
     form.elements.exchange.value = existing ? existing.exchange || "" : "";
+    form.elements.securityType.value = existing
+      ? RuntimeMarket.normalizeSecurityType(existing.securityType || existing.instrumentType)
+      : "unknown";
     form.elements.executedAt.value = toDateTimeLocalValue(
       existing ? existing.executedAt : new Date(),
     );
@@ -2316,6 +2421,13 @@
     form.elements.manualQuote.value = existingQuote?.source === "user"
       ? String(existingQuote.price)
       : "";
+    form.elements.manualQuoteValuationDate.value =
+      existingQuote?.valuationDate ||
+      existingQuote?.asOf?.slice(0, 10) ||
+      (RuntimeMarket.normalizeSecurityType(existing?.securityType) === "fund"
+        ? new Date().toISOString().slice(0, 10)
+        : "");
+    updateTransactionSecurityTypeUi();
     updateComputedTotal();
     updateInstrumentResolution();
     if (!$("transaction-dialog").open) {
@@ -2335,6 +2447,9 @@
       ticker: form.elements.ticker.value,
       isin: form.elements.isin.value,
       exchange: form.elements.exchange.value,
+      securityType: form.elements.securityType.value,
+      instrumentType: form.elements.securityType.value,
+      valuationType: form.elements.securityType.value === "fund" ? "nav" : "market",
       executedAt: form.elements.executedAt.value,
       side: form.elements.side.value,
       status: form.elements.status.value,
@@ -2342,6 +2457,7 @@
       unitPrice: form.elements.unitPrice.value,
       fees: form.elements.fees.value,
       manualQuote: form.elements.manualQuote.value,
+      manualQuoteValuationDate: form.elements.manualQuoteValuationDate.value,
       currency: form.elements.currency.value,
       settlementCurrency: "EUR",
       feesCurrency: "EUR",
@@ -2365,7 +2481,9 @@
       $("total-calculation").textContent = `${formatNumber(quantity)} × ${formatPrice(
         price,
         currency,
-      )} ${side === "sell" ? "− EUR fees" : "+ EUR fees"} · ${escapeHtml(marketCurrency)} market`;
+      )} ${side === "sell" ? "− EUR fees" : "+ EUR fees"} · ${escapeHtml(marketCurrency)} ${
+        form.elements.securityType.value === "fund" ? "fund NAV currency" : "market currency"
+      }`;
     } else {
       $("computed-transaction-total").textContent = formatMoney(0, currency);
       $("total-calculation").textContent = "Enter quantity, unit price, and fees.";
@@ -2379,6 +2497,9 @@
       ticker: form.elements.ticker.value,
       isin: form.elements.isin.value,
       exchange: form.elements.exchange.value,
+      securityType: form.elements.securityType.value,
+      instrumentType: form.elements.securityType.value,
+      valuationType: form.elements.securityType.value === "fund" ? "nav" : "market",
       quoteCurrency: form.elements.currency.value,
     };
   }
@@ -2389,14 +2510,44 @@
     }
     const form = $("transaction-form");
     form.elements.company.value = entry.company || form.elements.company.value;
-    form.elements.ticker.value = entry.ticker || form.elements.ticker.value;
+    const fund = isFundValuation(entry);
+    form.elements.ticker.value = fund
+      ? entry.ticker || ""
+      : entry.ticker || form.elements.ticker.value;
     form.elements.isin.value = entry.isin || form.elements.isin.value;
-    form.elements.exchange.value = entry.exchange || form.elements.exchange.value;
+    form.elements.exchange.value = fund
+      ? ""
+      : entry.exchange || form.elements.exchange.value;
+    form.elements.securityType.value = RuntimeMarket.normalizeSecurityType(
+      entry.securityType || entry.instrumentType,
+    );
     if (entry.quoteCurrency) {
       form.elements.currency.value = entry.quoteCurrency;
     }
     app.runtimeResolverState.selectedInstrumentId = entry.instrumentId;
+    updateTransactionSecurityTypeUi();
     updateComputedTotal();
+  }
+
+  function updateTransactionSecurityTypeUi() {
+    const form = $("transaction-form");
+    const fund = RuntimeMarket.normalizeSecurityType(form.elements.securityType.value) === "fund";
+    $("transaction-exchange").placeholder = fund
+      ? "Not used for a NAV-priced fund"
+      : "NYSE, XETRA, Euronext Brussels";
+    $("transaction-exchange-hint").textContent = fund
+      ? "Funds are priced by NAV; no exchange listing is required."
+      : "Used to disambiguate the same ticker on different markets.";
+    $("transaction-currency-label").textContent = fund
+      ? "NAV currency"
+      : "Market currency";
+    $("transaction-manual-quote-label").textContent = fund
+      ? "Manual NAV (EUR, optional)"
+      : "Manual quote (EUR, optional)";
+    $("transaction-manual-quote-hint").textContent = fund
+      ? "Use the fund NAV per unit and its valuation date when no automatic NAV is available."
+      : "Use only when an automatic quote is unavailable.";
+    $("transaction-manual-valuation-date-row").hidden = !fund;
   }
 
   function renderInstrumentResolutionState() {
@@ -2446,7 +2597,9 @@
               <span>${escapeHtml([
                 candidate.ticker,
                 candidate.isin,
-                candidate.exchange || candidate.market,
+                candidate.securityType === "fund"
+                  ? "Fund / NAV"
+                  : candidate.exchange || candidate.market,
                 candidate.quoteCurrency,
               ].filter(Boolean).join(" · "))}</span>
               <small>${escapeHtml(candidate.provider || "Runtime resolver")}${
@@ -2468,7 +2621,7 @@
       <strong>No automatic instrument match yet</strong>
       <p>${escapeHtml(
         state.message ||
-        "Confirm the company, ticker, exchange/market, and quote currency manually. Saving this transaction stores the mapping locally.",
+        "Confirm the security type, company, identifier, pricing currency, and any exchange. Saving this transaction stores the mapping locally.",
       )}</p>
       ${state.error ? `<small class="field-error">${escapeHtml(state.error)}</small>` : ""}
       <button class="text-button" type="button" data-export-unresolved-instrument>
@@ -2668,8 +2821,12 @@
           message: mismatch
             ? `${resolution.entry.company} is quoted in ${expectedCurrency}; choose ${expectedCurrency}.`
             : `Resolved as ${resolution.entry.company || resolution.entry.ticker} · ${
+              securityTypeLabel(resolution.entry.securityType)
+            } · ${
               resolution.entry.ticker || resolution.entry.isin
-            } · ${resolution.entry.isin} · ${resolution.entry.quoteCurrency} market quote. Source: ${
+            } · ${resolution.entry.isin} · ${
+              resolution.entry.quoteCurrency
+            } ${isFundValuation(resolution.entry) ? "fund NAV" : "market quote"}. Source: ${
               resolution.entry.provider
             }.`,
           error: "",
@@ -2697,7 +2854,7 @@
         app.portfolio.preferences.resolverEndpointUrl,
       ).url
         ? "No exact local match. The configured resolver will check for candidates."
-        : "No exact local match. Confirm the company, ticker, exchange/market, and quote currency; the transaction can still be saved and priced manually.",
+        : "No exact local match. Confirm the security type, company, identifier, and pricing currency; the transaction can still be saved with a manual quote or NAV.",
       error: "",
     };
     renderInstrumentResolutionState();
@@ -2728,7 +2885,9 @@
       selectedInstrumentId: mapping.instrumentId,
       selectedMapping: mapping,
       message: `Selected ${mapping.company || mapping.ticker} · ${
-        mapping.exchange || mapping.market || mapping.ticker
+        isFundValuation(mapping)
+          ? "Fund / NAV"
+          : mapping.exchange || mapping.market || mapping.ticker
       } · ${mapping.quoteCurrency}. This mapping will be saved locally with the transaction.`,
       error: "",
     };
@@ -2863,8 +3022,10 @@
       upsertRuntimeCatalogEntry(mapping);
     }
     const manualQuoteValue = Number(candidate.manualQuote);
+    const manualValuationDate = candidate.manualQuoteValuationDate;
     const transaction = { ...candidate };
     delete transaction.manualQuote;
+    delete transaction.manualQuoteValuationDate;
     const transactions = app.editingTransactionId
       ? app.portfolio.transactions.map((record) => (
         record.id === app.editingTransactionId ? transaction : record
@@ -2883,6 +3044,16 @@
         currency: Logic.settlementCurrency(transaction),
         price: manualQuoteValue,
         source: "user",
+        securityType: mapping?.securityType || transaction.securityType || "unknown",
+        instrumentType: mapping?.securityType || transaction.securityType || "unknown",
+        valuationType: isFundValuation(mapping || transaction) ? "nav" : "market",
+        valuationDate: isFundValuation(mapping || transaction)
+          ? manualValuationDate
+          : manualValuationDate || "",
+        asOf: manualValuationDate
+          ? `${manualValuationDate}T00:00:00.000Z`
+          : new Date().toISOString(),
+        provider: "Manual local valuation",
         updatedAt: new Date().toISOString(),
       };
     } else if (candidate.manualQuote === "" && app.editingTransactionId) {
@@ -2945,6 +3116,17 @@
       if (!Number.isFinite(parsedManualQuote) || parsedManualQuote <= 0) {
         submissionIssues.manualQuote = "Manual quote must be greater than zero or left blank.";
       }
+    }
+    const selectedSecurityType = RuntimeMarket.normalizeSecurityType(
+      validation.normalized.securityType || rawCandidate.securityType,
+    );
+    if (
+      manualQuote &&
+      selectedSecurityType === "fund" &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(rawCandidate.manualQuoteValuationDate || "")
+    ) {
+      submissionIssues.manualQuoteValuationDate =
+        "Choose the fund NAV valuation date.";
     }
     if (
       ["candidate", "ambiguous"].includes(app.runtimeResolverState.status) &&
@@ -3114,19 +3296,34 @@
   }
 
   function renderHoldingDialog(holding) {
+    const fund = isFundValuation(holding);
     $("holding-dialog-title").textContent = holding.company;
-    $("holding-dialog-eyebrow").textContent = holding.ticker || "Holding detail";
+    $("holding-dialog-eyebrow").textContent = fund
+      ? "Fund / NAV"
+      : holding.ticker || "Holding detail";
     $("holding-dialog-subtitle").textContent = [
       holding.isin,
-      holding.ticker,
-      holding.exchange,
+      fund ? "" : holding.ticker,
+      fund ? "Fund / NAV" : holding.exchange,
       holding.currency,
       `${holding.transactionCount} transaction${holding.transactionCount === 1 ? "" : "s"}`,
     ].filter(Boolean).join(" · ");
     $("quote-currency-label").textContent = holding.currency;
+    $("quote-value-label").textContent = fund ? "NAV per unit" : "Quote per share";
+    $("quote-date-label").textContent = fund ? "NAV valuation date" : "Valuation date";
+    $("quote-form-heading").textContent = fund ? "Update fund NAV" : "Update current quote";
+    $("quote-form-copy").textContent = fund
+      ? "Daily fund NAVs are sourced from the fund provider when available. A manual NAV override stays local and does not change transaction records."
+      : "Scheduled quotes update automatically. Saving here creates a local manual override without changing purchase records.";
     $("holding-quote").value = holding.currentQuote == null ? "" : String(holding.currentQuote);
+    $("holding-quote-date").value = holding.quote?.valuationDate ||
+      holding.quote?.asOf?.slice(0, 10) ||
+      "";
+    $("holding-quote-date").required = fund;
     $("quote-error").textContent = "";
+    $("quote-date-error").textContent = "";
     $("holding-quote").removeAttribute("aria-invalid");
+    $("holding-quote-date").removeAttribute("aria-invalid");
     const manualQuote = app.portfolio.quotes[holding.key];
     const publishedQuote = app.publishedQuotes[holding.key];
     const canUsePublishedQuote = Boolean(
@@ -3134,10 +3331,12 @@
     );
     $("use-published-quote-button").hidden = !canUsePublishedQuote;
     $("use-published-quote-button").textContent = canUsePublishedQuote
-      ? `Use ${publishedQuote.stale ? "stale " : ""}scheduled quote ${
+      ? `Use ${publishedQuote.stale ? "stale " : ""}${
+        isFundValuation(publishedQuote) ? "published NAV" : "scheduled quote"
+      } ${
         formatHoldingPrice(publishedQuote.price, holding.currency)
       }`
-      : "Use scheduled quote";
+      : fund ? "Use published NAV" : "Use scheduled quote";
 
     const unrealizedValue = holding.unrealizedGain == null
       ? "—"
@@ -3149,22 +3348,25 @@
       ? ""
       : holding.unrealizedGain >= 0 ? "positive" : "negative";
     const stats = [
-      ["Shares owned", formatNumber(holding.shares), "Current open quantity"],
+      [fund ? "Units owned" : "Shares owned", formatNumber(holding.shares), "Current open quantity"],
       ["Weighted avg. buy", formatPrice(holding.averageBuyPrice, holding.currency), "Excludes fees"],
       ["All-in break-even", formatPrice(holding.breakEven, holding.currency), "Includes buy fees"],
       ["Invested capital", formatMoney(holding.investedCapital, holding.currency), "Remaining cost basis"],
       [holding.quote?.source === "published" && holding.quote.stale
-        ? "Stale quote"
-        : "Current quote", holding.currentQuote == null
+        ? fund ? "Stale NAV" : "Stale quote"
+        : fund ? "Fund NAV" : "Current quote", holding.currentQuote == null
         ? "—"
         : formatPrice(holding.currentQuote, holding.currency), holding.quote
         ? (holding.quote.source === "published"
-          ? `${holding.quote.stale ? "Stale auto quote" : "Published quote"} · ${[
+          ? `${holding.quote.stale ? "Stale " : ""}${
+            fund ? "Published fund NAV" : "Published quote"
+          } · ${[
             holding.quote.provider,
             formatDate(holding.quote.asOf || holding.quote.updatedAt),
           ].filter(Boolean).join(" · ")}`
-          : `Manual override${canUsePublishedQuote
-            ? ` · scheduled ${formatHoldingPrice(
+          : `Manual ${fund ? "NAV " : ""}override${canUsePublishedQuote
+            ? ` · ${isFundValuation(publishedQuote) ? "published NAV" : "scheduled"} ${
+              formatHoldingPrice(
               publishedQuote.price,
               holding.currency,
             )} available`
@@ -3172,9 +3374,11 @@
         : "No quote"],
       [holding.quote?.source === "published" && holding.quote.stale
         ? "Estimated value"
-        : "Current value", holding.currentValue == null
+        : fund ? "NAV value" : "Current value", holding.currentValue == null
         ? "—"
-        : formatMoney(holding.currentValue, holding.currency), "Shares × quote"],
+        : formatMoney(holding.currentValue, holding.currency), fund
+          ? "Units × NAV"
+          : "Shares × quote"],
       ["Unrealized P/L", unrealizedValue, holding.unrealizedPercent == null
         ? "Add a quote"
         : `${holding.unrealizedPercent >= 0 ? "+" : ""}${formatNumber(
@@ -3336,6 +3540,7 @@
   }
 
   function renderHoldingChart(holding) {
+    const fund = isFundValuation(holding);
     const publishedSeries = app.marketHistory.series?.[holding.key];
     const publishedHistory = publishedSeries?.points || [];
     const asOf = new Date();
@@ -3349,11 +3554,11 @@
       : "";
     let note = "";
     if (usingDailyHistory) {
-      note = `Daily market closes from ${formatDate(
+      note = `${fund ? "Daily fund NAV values" : "Daily market closes"} from ${formatDate(
         `${firstPurchaseDate}T12:00:00.000Z`,
       )}, the first purchase date.`;
       if (dailyPoints[0].date > firstPurchaseDate) {
-        note = `Daily market history is available from ${formatDate(
+        note = `Daily ${fund ? "fund NAV" : "market"} history is available from ${formatDate(
           `${dailyPoints[0].date}T12:00:00.000Z`,
         )}; earlier closes were unavailable.`;
       }
@@ -3385,10 +3590,12 @@
       currency: holding.currency,
       note,
       ariaLabel: usingDailyHistory
-        ? "Daily invested capital and market value since the first purchase"
+        ? `Daily invested capital and ${isFundValuation(holding) ? "NAV value" : "market value"} since the first purchase`
         : "Invested capital and market value over the transaction timeline",
       gradientId: "holding-market-area",
-      marketLabel: usingDailyHistory ? "daily close value" : "market value",
+      marketLabel: usingDailyHistory
+        ? isFundValuation(holding) ? "daily NAV value" : "daily close value"
+        : isFundValuation(holding) ? "NAV value" : "market value",
     });
   }
 
@@ -3406,6 +3613,14 @@
       showToast("The holding changed before the quote could be saved.", true);
       return;
     }
+    const fund = isFundValuation(holding);
+    const valuationDate = $("holding-quote-date").value;
+    if (fund && !/^\d{4}-\d{2}-\d{2}$/.test(valuationDate)) {
+      $("quote-date-error").textContent = "Choose the fund NAV valuation date.";
+      $("holding-quote-date").setAttribute("aria-invalid", "true");
+      $("holding-quote-date").focus();
+      return;
+    }
     const quote = {
       key: holding.key,
       instrumentId: holding.instrumentId,
@@ -3415,12 +3630,18 @@
       currency: holding.currency,
       price: value,
       source: "user",
+      securityType: holding.securityType || (fund ? "fund" : "unknown"),
+      instrumentType: holding.securityType || (fund ? "fund" : "unknown"),
+      valuationType: fund ? "nav" : "market",
+      valuationDate,
+      asOf: valuationDate ? `${valuationDate}T00:00:00.000Z` : new Date().toISOString(),
+      provider: "Manual local valuation",
       updatedAt: new Date().toISOString(),
     };
     const success = await persistPortfolio({
       ...app.portfolio,
       quotes: { ...app.portfolio.quotes, [holding.key]: quote },
-    }, "Current quote saved locally.");
+    }, fund ? "Fund NAV saved locally." : "Current quote saved locally.");
     if (success) {
       const updated = allHoldings().find((item) => item.key === app.activeHoldingKey);
       if (updated) {
@@ -3646,33 +3867,11 @@
   }
 
   function normalizeImportQuote(raw, index) {
-    const price = Number(raw.price);
-    const currency = Logic.normalizeCurrency(raw.currency);
-    const updatedAt = Logic.canonicalDatetime(raw.updatedAt);
-    const identifier = {
-      isin: Logic.normalizeIsin(raw.isin),
-      ticker: Logic.normalizeTicker(raw.ticker),
-      exchange: Logic.normalizeExchange(raw.exchange),
-    };
-    const instrumentId = Logic.instrumentIdentifier(identifier);
-    const key = raw.key && raw.key.includes("::")
-      ? raw.key
-      : `${instrumentId}::${currency}`;
-    if (!instrumentId || !/^[A-Z]{3}$/.test(currency) || !Number.isFinite(price) || price <= 0) {
+    const quote = RuntimeMarket.normalizeBackupQuote(raw);
+    if (!quote) {
       throw new Error(`Quote ${index + 1} is invalid. Include an instrument, price, and currency.`);
     }
-    return {
-      key,
-      instrumentId,
-      company: Logic.cleanText(raw.company),
-      ticker: identifier.ticker,
-      isin: identifier.isin,
-      exchange: identifier.exchange,
-      currency,
-      price,
-      source: raw.source === "example" ? "example" : "user",
-      updatedAt: updatedAt || new Date().toISOString(),
-    };
+    return quote;
   }
 
   function prepareImport(payload) {
@@ -4059,7 +4258,10 @@
       if (["quantity", "unitPrice", "fees", "side", "currency"].includes(event.target.name)) {
         updateComputedTotal();
       }
-      if (["isin", "ticker", "exchange"].includes(event.target.name)) {
+      if (["isin", "ticker", "exchange", "securityType"].includes(event.target.name)) {
+        if (event.target.name === "securityType") {
+          updateTransactionSecurityTypeUi();
+        }
         updateInstrumentResolution({ apply: true });
       } else if (event.target.name === "currency") {
         updateInstrumentResolution();
@@ -4067,7 +4269,10 @@
     });
     $("transaction-form").addEventListener("change", (event) => {
       updateComputedTotal();
-      if (["isin", "ticker", "exchange", "currency"].includes(event.target.name)) {
+      if (["isin", "ticker", "exchange", "currency", "securityType"].includes(event.target.name)) {
+        if (event.target.name === "securityType") {
+          updateTransactionSecurityTypeUi();
+        }
         updateInstrumentResolution();
       }
     });
@@ -4119,6 +4324,10 @@
     $("holding-quote").addEventListener("input", () => {
       $("quote-error").textContent = "";
       $("holding-quote").removeAttribute("aria-invalid");
+    });
+    $("holding-quote-date").addEventListener("input", () => {
+      $("quote-date-error").textContent = "";
+      $("holding-quote-date").removeAttribute("aria-invalid");
     });
 
     $("transaction-list").addEventListener("click", (event) => {

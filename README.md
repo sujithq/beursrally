@@ -35,11 +35,11 @@ all local scripts loaded under `file:`.
   quantity, unit price, fees, and currency. The matching stored record is displayed.
 - Likely near-duplicates require a deliberate override. The same protection is available during JSON
   import.
-- Holdings show shares owned, weighted average buy price excluding fees, all-in break-even, invested
+- Holdings show quantity owned, weighted average buy price excluding fees, all-in break-even, invested
   capital, current quote, current value, unrealized amount, and unrealized percent.
 - Every holding has an SVG performance chart comparing invested capital with market value at the
   latest effective quote.
-- Historical holding charts use daily EUR close data from **17 Nov 2026**, reconstruct shares and
+- Historical holding charts use daily EUR close or fund NAV data from **9 Nov 2026**, reconstruct quantity and
   invested capital from each transaction, and append one point per trading day.
 - Published prices load automatically from `quotes.json`; users can refresh them in the app and can
   still save or restore manual quotes per holding.
@@ -65,8 +65,10 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   [`quote-sources.json`](quote-sources.json) are bootstrap/fallback snapshots for the original
   portfolio; they are not required for a newly entered instrument.
 - [`scripts/update-quotes.mjs`](scripts/update-quotes.mjs) fetches best-effort latest regular-market
-  prices from the keyless Yahoo Finance chart endpoint, converts USD prices to EUR, and writes
-  [`quotes.json`](quotes.json). GBP pence/FX normalization is tested explicitly.
+  prices from the keyless Yahoo Finance chart endpoint and official open-ended-fund NAVs from the
+  configured provider, converts source currencies to EUR, and writes
+  [`quotes.json`](quotes.json). A fund configuration cannot fall back to a Yahoo exchange listing.
+  GBP pence/FX normalization is tested explicitly.
 - Known ISIN/ticker resolution normalizes The Coca-Cola Company (`US1912161007` / `KO`) to a USD
   market quote while preserving the broker's EUR-settled unit cost and EUR fees. Scheduled quotes
   and daily history therefore convert the market price to reporting EUR without repricing basis.
@@ -87,9 +89,9 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
   CORS; the five-minute server job supplies the fresh data without a proxy or API key.
 - The browser keeps the latest and previous distinct published prices in IndexedDB. Holdings show a
   green `↑`, red `↓`, or orange `→` with the percentage change from the prior published snapshot.
-- The app displays **refresh attempted** separately from **data updated**. Published values whose
-  `asOf` or `fetchedAt` timestamp is more than 72 hours old are explicitly labeled stale, rather
-  than current. The last-known-good value remains available for valuation with a visible warning.
+- The app displays **refresh attempted** separately from **data updated**. Published market values
+  become stale after 72 hours; daily fund NAVs allow five calendar days for delayed publication.
+  The last-known-good value remains available for valuation with a visible warning.
 - Automatic quote timestamps and stale states are shown in the dashboard. A refresh failure keeps the
   previous quote only when one exists and labels it stale.
 - A locally saved manual quote always takes precedence. The holding dialog and row can return that
@@ -99,19 +101,23 @@ Use **Export** regularly and keep the JSON file private. The app has no recovery
 - The direct `file:` build cannot reliably fetch `quotes.json`; it remains fully usable with manual
   quotes.
 
-Provider: [Yahoo Finance](https://finance.yahoo.com/). This is a best-effort data convenience, not a
-real-time, guaranteed, or independently verified market-data service. Adding an instrument does not
-require a source-file or workflow change: confirm a resolver candidate or enter its local manual
-mapping and optional quote. See [Runtime market provider](docs/RUNTIME_MARKET_PROVIDER.md) for the
-browser CORS boundary, optional endpoint contract, and privacy guarantees.
+Providers: [Yahoo Finance](https://finance.yahoo.com/) for exchange-listed securities and the BNY
+fund's [official FE Precision NAV page and history feed](https://www.bny.com/investments/nl/en/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/)
+for its open-ended fund. This is a best-effort data convenience, not a real-time, guaranteed, or
+independently verified market-data service. Adding an instrument does not require a source-file or
+workflow change: confirm a resolver candidate or enter its local manual mapping and optional quote.
+See [Runtime market provider](docs/RUNTIME_MARKET_PROVIDER.md) for the browser CORS boundary,
+optional endpoint contract, and privacy guarantees.
 
 ## Daily market history
 
-- [`scripts/update-market-history.mjs`](scripts/update-market-history.mjs) performs the 17 Nov 2026
+- [`scripts/update-market-history.mjs`](scripts/update-market-history.mjs) performs the 9 Nov 2026
   backfill once, then merges only new/revised daily closes.
 - The BNY Mellon Brazil Equity EUR A history uses the fund's BNY-hosted
-  [FE Precision fund page](https://www.bny.com/investments/ch/de/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/)
-  and its public NAV-history feed. Other listed instruments continue to use Yahoo's chart history.
+  [FE Precision fund page](https://www.bny.com/investments/nl/en/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/)
+  and the public
+  [`GetPriceHistory` feed](https://digital.feprecisionplus.com/bnymchintermediary/de-de/bnym/DownloadTool/GetPriceHistory).
+  Other listed instruments continue to use Yahoo's chart history.
 - [`.github/workflows/market-data.yml`](.github/workflows/market-data.yml) runs the history mode at
   22:30 UTC on weekdays and publishes it through the same serialized path as quotes. A non-fast-forward
   push is never force-retried: generation restarts from fresh `main`, preserving the other data file.
@@ -132,7 +138,9 @@ browser CORS boundary, optional endpoint contract, and privacy guarantees.
 - Unknown instruments resolve first from the versioned local catalog, then from a configured optional
   endpoint. Multiple ticker matches require an explicit exchange/security choice.
 - The transaction form stores a confirmed or manual mapping locally with company, ISIN, ticker,
-  exchange/market, quote currency, resolver source, confidence, ambiguity state, and timestamps.
+  exchange/market, quote currency, security type, valuation type, resolver source, confidence,
+  ambiguity state, and timestamps. Funds use `fund`/`nav`; their ticker and exchange listing are not
+  used as a pricing identity.
 - No transaction quantity, price, fee, or amount is sent to a resolver. Endpoint URLs cannot contain
   credentials or secret-bearing query parameters.
 - If automatic resolution fails, save the transaction with a manual mapping/quote or export a
@@ -183,17 +191,20 @@ part of the trusted example set while normal user-entry duplicate checks remain 
   - future-dated executed validation and as-of chart exclusion
   - duplicate re-import stability after metadata normalization
   - quote-driven timeline values
-- `node --test tests/quotes.test.mjs` — **9 focused quote tests passed**
+- `node --test tests/quotes.test.mjs` — **13 focused quote tests passed**
   - GBX/GBP normalization
   - latest finite close fallback
   - USD and GBP to EUR conversion
   - Coca-Cola `KO` USD quote conversion to EUR
   - official BNY FE Precision NAV extraction
+  - exact FE Precision request URL and BNY fund identity
   - missing-FX failure behavior
 - `node --test tests/dialog-layout.test.mjs` — responsive flex/scroll contract for the holding
   detail dialog at desktop and mobile viewport heights
-- `node --test tests/runtime-market.test.mjs` — runtime catalog, ambiguity, cache fallback, manual
-  quote precedence, endpoint privacy, URL validation, and sanitized exception export
+- `node --test tests/runtime-market.test.mjs` — runtime catalog, ambiguity, NAV identity, cache
+  fallback, manual quote precedence, endpoint privacy, URL validation, and sanitized exception export
+- `node --test tests/*.test.mjs` — the quote, runtime, dialog-layout, and serialized publisher race
+  tests pass together
 - `node scripts/update-quotes.mjs` — **13 prices published with 0 refresh errors**
 - Preview server responded successfully at `http://127.0.0.1:4180/`.
 - Playwright browser checks completed at desktop and 600px:

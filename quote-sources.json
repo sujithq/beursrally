@@ -7,76 +7,99 @@
       "instrumentKey": "ISIN:US00971T1016::EUR",
       "name": "Akamai Technologies",
       "symbol": "AKAM",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:US5007541064::EUR",
       "name": "Kraft Heinz",
       "symbol": "KHC",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:US1912161007::EUR",
       "name": "The Coca-Cola Company",
       "symbol": "KO",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:US5949181045::EUR",
       "name": "Microsoft",
       "symbol": "MSFT",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:US67066G1040::EUR",
       "name": "NVIDIA",
       "symbol": "NVDA",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:US0079031078::EUR",
       "name": "Advanced Micro Devices",
       "symbol": "AMD",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:BE0003837540::EUR",
       "name": "Atenor",
       "symbol": "ATEB.BR",
-      "sourceCurrency": "EUR"
+      "sourceCurrency": "EUR",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:BE0974268972::EUR",
       "name": "Bpost",
       "symbol": "BPOST.BR",
-      "sourceCurrency": "EUR"
+      "sourceCurrency": "EUR",
+      "securityType": "equity",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:IE00B4L5Y983::EUR",
       "name": "iShares Core MSCI World UCITS ETF USD (Acc)",
       "symbol": "IWDA.AS",
-      "sourceCurrency": "EUR"
+      "sourceCurrency": "EUR",
+      "securityType": "etf",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:IE00BMG6Z448::EUR",
       "name": "iShares MSCI EM ex China UCITS ETF USD Acc",
       "symbol": "EXCH.AS",
-      "sourceCurrency": "USD"
+      "sourceCurrency": "USD",
+      "securityType": "etf",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:IE00BLPK3577::EUR",
       "name": "WisdomTree Cybersecurity UCITS USD Acc ETF",
       "symbol": "WCBR.MI",
-      "sourceCurrency": "EUR"
+      "sourceCurrency": "EUR",
+      "securityType": "etf",
+      "valuationType": "market"
     },
     {
       "instrumentKey": "ISIN:IE00B23S7K36::EUR",
-      "name": "BNY Mellon Brazil Equity A EUR",
-      "symbol": "HZ5R.MU",
+      "name": "BNY Mellon Brazil Equity Fund EUR A Acc",
       "sourceCurrency": "EUR",
-      "history": {
+      "securityType": "fund",
+      "valuationType": "nav",
+      "nav": {
         "provider": "bny-fe-precision",
-        "sourceUrl": "https://www.bny.com/investments/ch/de/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/",
+        "sourceUrl": "https://www.bny.com/investments/nl/en/intermediary/fund/bny-mellon-brazil-equity-fund-euro-a-IE00B23S7K36/",
         "historyUrl": "https://digital.feprecisionplus.com/bnymchintermediary/de-de/bnym/DownloadTool/GetPriceHistory",
         "projectId": 95400155,
         "projectName": "bnymchintermediary",
@@ -94,7 +117,9 @@
       "instrumentKey": "ISIN:IE00B3XXRP09::EUR",
       "name": "Vanguard S&P 500 UCITS ETF USD Dis",
       "symbol": "VUSA.DE",
-      "sourceCurrency": "EUR"
+      "sourceCurrency": "EUR",
+      "securityType": "etf",
+      "valuationType": "market"
     }
   ]
 }

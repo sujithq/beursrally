@@ -180,11 +180,18 @@ export function quotesMateriallyChanged(previous, next) {
     }
     const fields = [
       "symbol",
+      "fundCode",
+      "provider",
       "price",
       "currency",
       "sourcePrice",
       "sourceCurrency",
       "exchange",
+      "sourceUrl",
+      "securityType",
+      "instrumentType",
+      "valuationType",
+      "valuationDate",
       "stale",
     ];
     if (fields.some((field) => oldQuote[field] !== quote[field])) {

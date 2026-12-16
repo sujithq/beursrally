@@ -26,6 +26,9 @@ resolver could not identify confidently. Do not modify `quote-sources.json`, `qu
    - primary exchange/market
    - quote currency
    - whether the identifier is an equity, ETF, fund share class, or other instrument
+   - the valuation model: exchange `market` value or official fund `nav`
+   For an open-ended fund, leave `ticker`, `quoteSymbol`, and `exchange` empty unless they are
+   separately verified identity metadata. An exchange listing is not a substitute for NAV.
 3. Search a second independent source. For conflicts, do not pick a winner from popularity alone;
    list the conflict and lower confidence.
 4. Produce one recommendation only when the ISIN/ticker/exchange/currency evidence agrees. Otherwise
@@ -43,6 +46,7 @@ resolver could not identify confidently. Do not modify `quote-sources.json`, `qu
 | Multiple share classes share a name | Require exact ISIN and currency/exchange evidence |
 | Search results disagree on currency | Return no mapping and state the conflict |
 | Fund provider is found but its share-class ISIN is not verified | Keep unresolved |
+| Only an exchange listing is found for an open-ended fund | Keep unresolved; do not return a NAV mapping |
 | Request contains amount-like fields | Refuse to process those fields and ask for a freshly exported request |
 | No reliable independent source exists | Return `unresolved` with the research performed |
 
@@ -54,7 +58,8 @@ must contain only catalog metadata and source references.
 The summary states:
 
 - exact security identified, or why it remains ambiguous
-- exchange and quote currency
+- exchange and quote currency, or the absence of an exchange for a NAV-priced fund
+- security type and valuation type
 - confidence and independent evidence
 - any required user confirmation
 

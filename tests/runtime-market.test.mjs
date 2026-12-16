@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import RuntimeMarket from "../market-runtime.js";
+import Logic from "../logic.js";
 
 test("persists and resolves an unknown manually mapped instrument locally", () => {
   const transaction = {
@@ -106,6 +107,209 @@ test("manual quotes always override automatic cached quotes", () => {
 
   assert.equal(effective[key].price, 40);
   assert.equal(effective[key].source, "user");
+});
+
+test("classifies BNY Brazil Equity by ISIN as a NAV fund", () => {
+  const resolved = Logic.resolveInstrument({
+    isin: "IE00B23S7K36",
+    ticker: "HZ5R.MU",
+  });
+  assert.equal(resolved.company, "BNY Mellon Brazil Equity Fund EUR A Acc");
+  assert.equal(resolved.securityType, "fund");
+  assert.equal(resolved.valuationType, "nav");
+  assert.equal(resolved.ticker, "");
+  assert.equal(resolved.quoteSymbol, "");
+  assert.equal(resolved.exchange, "");
+
+  const validated = Logic.validateTransaction({
+    company: "BNY Mellon Brazil Equity A EUR",
+    isin: "IE00B23S7K36",
+    ticker: "HZ5R.MU",
+    exchange: "MUN",
+    securityType: "equity",
+    executedAt: "2026-12-10T10:00:00.000Z",
+    side: "buy",
+    status: "executed",
+    quantity: 3_083,
+    unitPrice: 1.5,
+    fees: 0,
+    currency: "EUR",
+    settlementCurrency: "EUR",
+    feesCurrency: "EUR",
+  }, { now: "2026-12-16T12:00:00.000Z" });
+
+  assert.equal(validated.normalized.securityType, "fund");
+  assert.equal(validated.normalized.valuationType, "nav");
+  assert.equal(validated.normalized.quoteSymbol, "");
+  assert.equal(validated.normalized.exchange, "");
+});
+
+test("stores a synthetic future fund without a static catalog entry", () => {
+  const mapping = RuntimeMarket.mappingFromTransaction({
+    company: "Future Income Fund",
+    isin: "LU0000000001",
+    ticker: "FIFUND",
+    exchange: "",
+    currency: "EUR",
+    securityType: "mutual-fund",
+    valuationType: "nav",
+  }, {
+    source: "manual",
+    status: "manual",
+  });
+  const catalog = RuntimeMarket.normalizeCatalog([mapping]);
+
+  const resolution = RuntimeMarket.resolveFromCatalog(catalog, {
+    isin: "LU0000000001",
+  });
+  assert.equal(resolution.status, "resolved");
+  assert.equal(resolution.entry.securityType, "fund");
+  assert.equal(resolution.entry.instrumentType, "fund");
+  assert.equal(resolution.entry.valuationType, "nav");
+  assert.equal(resolution.entry.quoteSymbol, "");
+  assert.equal(resolution.entry.exchange, "");
+});
+
+test("keeps fund NAV semantics in resolver requests and runtime cache records", () => {
+  const request = RuntimeMarket.resolverRequest("quote", {
+    isin: "LU0000000001",
+    ticker: "FIFUND",
+    exchange: "LUX",
+    securityType: "mutual-fund",
+    valuationType: "nav",
+    quoteCurrency: "EUR",
+  });
+
+  assert.equal(request.instrument.securityType, "fund");
+  assert.equal(request.instrument.instrumentType, "fund");
+  assert.equal(request.instrument.valuationType, "nav");
+  assert.equal(request.instrument.ticker, "");
+  assert.equal(request.instrument.exchange, "");
+
+  const cache = RuntimeMarket.mergeMarketCache({}, [{
+    instrumentId: "ISIN:LU0000000001",
+    quote: {
+      price: 10.25,
+      currency: "EUR",
+      asOf: "2026-12-15T00:00:00.000Z",
+      sourceUrl: "https://fund.example/nav?token=secret#history",
+      securityType: "fund",
+      valuationType: "nav",
+      valuationDate: "2026-12-15",
+    },
+    history: {
+      points: [{ date: "2026-12-15", price: 10.25 }],
+      sourceUrl: "https://fund.example/nav?token=secret#history",
+      securityType: "fund",
+      valuationType: "nav",
+    },
+  }]);
+
+  assert.equal(cache["ISIN:LU0000000001"].quote.valuationType, "nav");
+  assert.equal(cache["ISIN:LU0000000001"].quote.valuationDate, "2026-12-15");
+  assert.equal(cache["ISIN:LU0000000001"].quote.sourceUrl, "https://fund.example/nav");
+  assert.equal(cache["ISIN:LU0000000001"].history.securityType, "fund");
+  assert.equal(cache["ISIN:LU0000000001"].history.sourceUrl, "https://fund.example/nav");
+});
+
+test("lets the authoritative static BNY fund mapping replace a stale listing", () => {
+  const staleListing = RuntimeMarket.normalizeCatalogEntry({
+    isin: "IE00B23S7K36",
+    ticker: "HZ5R.MU",
+    exchange: "MUN",
+    company: "Old exchange listing",
+    quoteCurrency: "EUR",
+    securityType: "equity",
+    valuationType: "market",
+    provider: "manual",
+    status: "manual",
+    confirmedByUser: true,
+  });
+  const officialFund = RuntimeMarket.normalizeCatalogEntry({
+    isin: "IE00B23S7K36",
+    ticker: "",
+    exchange: "",
+    company: "BNY Mellon Brazil Equity Fund EUR A Acc",
+    quoteCurrency: "EUR",
+    securityType: "fund",
+    valuationType: "nav",
+    provider: "static-bootstrap",
+    status: "resolved",
+  });
+
+  const [merged] = RuntimeMarket.mergeCatalogEntries([staleListing], [officialFund]);
+  assert.equal(merged.provider, "static-bootstrap");
+  assert.equal(merged.securityType, "fund");
+  assert.equal(merged.valuationType, "nav");
+  assert.equal(merged.ticker, "");
+  assert.equal(merged.exchange, "");
+});
+
+test("round-trips a manual NAV through the backup quote schema", () => {
+  const quote = RuntimeMarket.normalizeBackupQuote({
+    key: "ISIN:LU0000000001::EUR",
+    instrumentId: "ISIN:LU0000000001",
+    isin: "LU0000000001",
+    company: "Future Income Fund",
+    ticker: "FIFUND",
+    currency: "EUR",
+    price: 10.25,
+    source: "user",
+    provider: "Manual local valuation",
+    securityType: "mutual-fund",
+    valuationType: "nav",
+    valuationDate: "2026-12-15",
+    asOf: "2026-12-15T00:00:00.000Z",
+    updatedAt: "2026-12-16T09:00:00.000Z",
+  });
+
+  assert.equal(quote.securityType, "fund");
+  assert.equal(quote.valuationType, "nav");
+  assert.equal(quote.valuationDate, "2026-12-15");
+  assert.equal(quote.asOf, "2026-12-15T00:00:00.000Z");
+  assert.equal(quote.ticker, "");
+});
+
+test("manual fund NAV overrides an automatic NAV", () => {
+  const key = "ISIN:IE00B23S7K36::EUR";
+  const effective = RuntimeMarket.effectiveQuotes(
+    {
+      [key]: {
+        key,
+        price: 1.5717,
+        source: "published",
+        securityType: "fund",
+        valuationType: "nav",
+        valuationDate: "2026-12-14",
+      },
+    },
+    {
+      [key]: {
+        key,
+        price: 1.57,
+        source: "user",
+        securityType: "fund",
+        valuationType: "nav",
+        valuationDate: "2026-12-15",
+      },
+    },
+  );
+
+  assert.equal(effective[key].price, 1.57);
+  assert.equal(effective[key].source, "user");
+  assert.equal(effective[key].valuationType, "nav");
+});
+
+test("fund NAV freshness allows delayed daily publication", () => {
+  const freshness = RuntimeMarket.publishedQuoteFreshness({
+    securityType: "fund",
+    valuationType: "nav",
+    asOf: "2026-12-12T00:00:00.000Z",
+    fetchedAt: "2026-12-12T23:00:00.000Z",
+  }, "2026-12-16T12:00:00.000Z");
+
+  assert.equal(freshness.stale, false);
+  assert.equal(freshness.valuationType, "nav");
 });
 
 test("marks published quotes stale from market and provider timestamps", () => {

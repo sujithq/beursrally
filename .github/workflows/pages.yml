@@ -43,6 +43,7 @@ jobs:
           node --check market-runtime.js
           node --check app.js
           node --check scripts/quote-utils.mjs
+          node --check scripts/fe-precision.mjs
           node --check scripts/update-quotes.mjs
           node --check scripts/update-market-history.mjs
           node --check scripts/publish-market-data.mjs

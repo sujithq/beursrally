@@ -9,14 +9,15 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function createRuntimeMarketData(root) {
   "use strict";
 
-  const CATALOG_VERSION = 1;
-  const MARKET_CACHE_VERSION = 1;
+  const CATALOG_VERSION = 2;
+  const MARKET_CACHE_VERSION = 2;
   const REQUEST_TIMEOUT_MS = 12_000;
   const MAX_RESPONSE_LENGTH = 2_000_000;
   const MAX_CANDIDATES = 20;
   const MAX_HISTORY_POINTS = 5_000;
   const PRICE_EPSILON = 1e-12;
   const PUBLISHED_QUOTE_MAX_AGE_MS = 72 * 60 * 60 * 1_000;
+  const PUBLISHED_NAV_MAX_AGE_MS = 5 * 24 * 60 * 60 * 1_000;
 
   function cleanText(value, maximum = 240) {
     return String(value == null ? "" : value).trim().slice(0, maximum);
@@ -32,6 +33,29 @@
 
   function normalizeCurrency(value) {
     return cleanText(value, 8).toUpperCase();
+  }
+
+  function normalizeSecurityType(value) {
+    const normalized = cleanText(value, 40).toLowerCase().replace(/[\s_-]+/g, "");
+    if (["fund", "mutualfund", "mutualfunds", "nav"].includes(normalized)) {
+      return "fund";
+    }
+    if (["etf", "exchangefund", "exchangetradedfund"].includes(normalized)) {
+      return "etf";
+    }
+    if (["equity", "stock", "share", "shares"].includes(normalized)) {
+      return "equity";
+    }
+    return "unknown";
+  }
+
+  function normalizeValuationType(value, securityType) {
+    const normalized = cleanText(value, 40).toLowerCase();
+    if (["nav", "fund-nav"].includes(normalized) ||
+      normalizeSecurityType(securityType) === "fund") {
+      return "nav";
+    }
+    return "market";
   }
 
   function canonicalDateTime(value, fallback = "") {
@@ -57,23 +81,33 @@
     );
     const asOfTime = asOf ? new Date(asOf).getTime() : Number.NaN;
     const fetchedTime = fetchedAt ? new Date(fetchedAt).getTime() : Number.NaN;
+    const securityType = normalizeSecurityType(raw?.securityType || raw?.instrumentType);
+    const valuationType = normalizeValuationType(raw?.valuationType, securityType);
+    const maximumAge = valuationType === "nav"
+      ? PUBLISHED_NAV_MAX_AGE_MS
+      : PUBLISHED_QUOTE_MAX_AGE_MS;
+    const maximumDays = valuationType === "nav" ? "5 days" : "72 hours";
+    const valueLabel = valuationType === "nav" ? "fund NAV" : "market value";
+    const snapshotLabel = valuationType === "nav" ? "NAV provider snapshot" : "provider snapshot";
     const reasons = [];
     if (raw && (raw.stale === true || raw.status === "stale")) {
       reasons.push("the provider marked the value stale");
     }
     if (!Number.isFinite(asOfTime)) {
-      reasons.push("the market timestamp is unavailable");
-    } else if (currentTime - asOfTime > PUBLISHED_QUOTE_MAX_AGE_MS) {
-      reasons.push("the market value is more than 72 hours old");
+      reasons.push(`the ${valueLabel} valuation date is unavailable`);
+    } else if (currentTime - asOfTime > maximumAge) {
+      reasons.push(`the ${valueLabel} is more than ${maximumDays} old`);
     }
     if (!Number.isFinite(fetchedTime)) {
       reasons.push("the last provider update is unavailable");
-    } else if (currentTime - fetchedTime > PUBLISHED_QUOTE_MAX_AGE_MS) {
-      reasons.push("the provider snapshot is more than 72 hours old");
+    } else if (currentTime - fetchedTime > maximumAge) {
+      reasons.push(`the ${snapshotLabel} is more than ${maximumDays} old`);
     }
     return {
       stale: reasons.length > 0,
       reason: reasons.join("; "),
+      securityType,
+      valuationType,
       asOf: asOf || "",
       fetchedAt: fetchedAt || "",
       asOfAgeMs: Number.isFinite(asOfTime) ? Math.max(0, currentTime - asOfTime) : null,
@@ -139,6 +173,10 @@
     const quoteCurrency = normalizeCurrency(
       raw.quoteCurrency || raw.marketCurrency || raw.sourceCurrency || raw.currency,
     );
+    const securityType = normalizeSecurityType(
+      raw.securityType || raw.instrumentType || raw.type,
+    );
+    const valuationType = normalizeValuationType(raw.valuationType, securityType);
     const instrumentId = cleanText(raw.instrumentId, 120) || canonicalInstrumentId({
       isin,
       ticker,
@@ -157,6 +195,9 @@
       market,
       company,
       quoteCurrency,
+      securityType,
+      instrumentType: securityType,
+      valuationType,
       provider: cleanText(raw.provider || options.provider || "manual", 100),
       runtimeManaged: raw.runtimeManaged === true || options.runtimeManaged === true,
       confirmedByUser: raw.confirmedByUser === true,
@@ -167,6 +208,12 @@
     };
     if (raw.sourceUrl) {
       candidate.sourceUrl = sanitizeEvidenceUrl(raw.sourceUrl);
+    }
+    if (securityType === "fund" && valuationType === "nav") {
+      candidate.ticker = "";
+      candidate.quoteSymbol = "";
+      candidate.exchange = "";
+      candidate.market = "Fund / NAV";
     }
     return candidate;
   }
@@ -254,7 +301,13 @@
           : entry?.status === "ambiguous"
             ? 3
             : 0;
-    return providerScore + statusScore + (entry?.confirmedByUser ? 100 : 0);
+    const canonicalFundScore = entry?.securityType === "fund" &&
+      entry?.valuationType === "nav" &&
+      ["static-bootstrap", "static-catalog"].includes(provider)
+      ? 150
+      : 0;
+    return providerScore + statusScore + canonicalFundScore +
+      (entry?.confirmedByUser ? 100 : 0);
   }
 
   function mergeCatalogEntries(currentEntries, incomingEntries) {
@@ -300,11 +353,35 @@
         "market",
         "company",
         "quoteCurrency",
+        "securityType",
+        "instrumentType",
+        "valuationType",
         "sourceUrl",
       ]) {
         if (!merged[field] && fallback[field]) {
           merged[field] = fallback[field];
         }
+      }
+      if (
+        normalizeSecurityType(merged.securityType) === "unknown" &&
+        normalizeSecurityType(fallback.securityType) !== "unknown"
+      ) {
+        merged.securityType = fallback.securityType;
+        merged.instrumentType = fallback.securityType;
+      }
+      if (
+        normalizeValuationType(merged.valuationType, merged.securityType) !== "nav" &&
+        normalizeValuationType(fallback.valuationType, fallback.securityType) === "nav"
+      ) {
+        merged.valuationType = "nav";
+      }
+      if (normalizeSecurityType(merged.securityType) === "fund") {
+        merged.instrumentType = "fund";
+        merged.valuationType = "nav";
+        merged.ticker = "";
+        merged.quoteSymbol = "";
+        merged.exchange = "";
+        merged.market = "Fund / NAV";
       }
       const canonicalKey = canonicalInstrumentId(merged);
       if (canonicalKey) {
@@ -372,6 +449,12 @@
       exchange: transaction.exchange,
       market: transaction.market || transaction.exchange,
       quoteCurrency: transaction.currency,
+      securityType: transaction.securityType || transaction.instrumentType,
+      instrumentType: transaction.securityType || transaction.instrumentType,
+      valuationType: transaction.valuationType ||
+        (normalizeSecurityType(
+          transaction.securityType || transaction.instrumentType,
+        ) === "fund" ? "nav" : "market"),
       provider: source,
       runtimeManaged: source !== "static-bootstrap",
       status,
@@ -401,16 +484,27 @@
         ? normalizeIsin(instrumentKey.slice(5).split("::")[0])
         : normalizeIsin(quote.isin);
       const ticker = normalizeTicker(source?.symbol || quote.symbol);
+      const securityType = normalizeSecurityType(
+        source?.securityType || quote.securityType || quote.instrumentType,
+      );
+      const valuationType = normalizeValuationType(
+        source?.valuationType || quote.valuationType,
+        securityType,
+      );
+      const isFund = securityType === "fund" || valuationType === "nav";
       entries.push(normalizeCatalogEntry({
         key: canonicalInstrumentId({ isin, ticker, exchange: quote.exchange }),
         instrumentId: canonicalInstrumentId({ isin, ticker, exchange: quote.exchange }),
         isin,
-        ticker,
-        quoteSymbol: ticker,
-        exchange: quote.exchange,
-        market: quote.exchange,
+        ticker: isFund ? "" : ticker,
+        quoteSymbol: isFund ? "" : ticker,
+        exchange: isFund ? "" : quote.exchange,
+        market: isFund ? "Fund / NAV" : quote.exchange,
         company: quote.name || source?.name,
         quoteCurrency: quote.sourceCurrency || source?.sourceCurrency || quote.currency,
+        securityType,
+        instrumentType: securityType,
+        valuationType,
         provider: "static-bootstrap",
         status: "resolved",
         confidence: 0.8,
@@ -432,16 +526,27 @@
         ? normalizeIsin(instrumentKey.slice(5).split("::")[0])
         : normalizeIsin(row.isin);
       const ticker = normalizeTicker(source?.symbol || row.symbol);
+      const securityType = normalizeSecurityType(
+        source?.securityType || row.securityType || row.instrumentType,
+      );
+      const valuationType = normalizeValuationType(
+        source?.valuationType || row.valuationType,
+        securityType,
+      );
+      const isFund = securityType === "fund" || valuationType === "nav";
       entries.push(normalizeCatalogEntry({
         key: canonicalInstrumentId({ isin, ticker, exchange: source?.exchange }),
         instrumentId: canonicalInstrumentId({ isin, ticker, exchange: source?.exchange }),
         isin,
-        ticker,
-        quoteSymbol: ticker,
-        exchange: source?.exchange || "",
-        market: source?.exchange || "",
+        ticker: isFund ? "" : ticker,
+        quoteSymbol: isFund ? "" : ticker,
+        exchange: isFund ? "" : source?.exchange || "",
+        market: isFund ? "Fund / NAV" : source?.exchange || "",
         company: row.name || source?.name,
         quoteCurrency: row.sourceCurrency || source?.sourceCurrency || row.currency,
+        securityType,
+        instrumentType: securityType,
+        valuationType,
         provider: "static-bootstrap",
         status: "resolved",
         confidence: 0.8,
@@ -461,6 +566,7 @@
     if (!price || currency !== "EUR") {
       return null;
     }
+
     return {
       version: MARKET_CACHE_VERSION,
       instrumentId: normalizeInstrumentId(instrumentId || quote.instrumentId),
@@ -472,7 +578,62 @@
       provider: cleanText(quote.provider || raw?.provider || "runtime-endpoint", 120),
       status: quote.status === "stale" ? "stale" : "ready",
       error: cleanText(quote.error, 500),
+      sourceUrl: sanitizeEvidenceUrl(quote.sourceUrl),
+      securityType: normalizeSecurityType(quote.securityType || quote.instrumentType),
+      instrumentType: normalizeSecurityType(quote.securityType || quote.instrumentType),
+      valuationType: normalizeValuationType(
+        quote.valuationType,
+        quote.securityType || quote.instrumentType,
+      ),
+      valuationDate: /^\d{4}-\d{2}-\d{2}$/.test(cleanText(quote.valuationDate, 10))
+        ? quote.valuationDate
+        : canonicalDateTime(quote.asOf, now).slice(0, 10),
       updatedAt: canonicalDateTime(quote.updatedAt || raw?.updatedAt, now),
+    };
+  }
+
+  function normalizeBackupQuote(raw, now = new Date().toISOString()) {
+    const price = positiveNumber(raw?.price);
+    const currency = normalizeCurrency(raw?.currency);
+    const rawKey = cleanText(raw?.key, 160);
+    const keyInstrument = normalizeInstrumentId(rawKey.split("::")[0]);
+    const instrumentId = normalizeInstrumentId(raw?.instrumentId) ||
+      keyInstrument ||
+      canonicalInstrumentId({
+        isin: raw?.isin,
+        ticker: raw?.ticker,
+        exchange: raw?.exchange,
+      });
+    const key = rawKey.includes("::") && keyInstrument
+      ? rawKey
+      : `${instrumentId}::${currency}`;
+    if (!price || !instrumentId || !/^[A-Z]{3}$/.test(currency) || !key) {
+      return null;
+    }
+    const securityType = normalizeSecurityType(raw?.securityType || raw?.instrumentType);
+    const valuationType = normalizeValuationType(raw?.valuationType, securityType);
+    const asOf = canonicalDateTime(raw?.asOf, "");
+    return {
+      key,
+      instrumentId,
+      company: cleanText(raw?.company, 160),
+      ticker: securityType === "fund" ? "" : normalizeTicker(raw?.ticker),
+      isin: normalizeIsin(raw?.isin),
+      exchange: securityType === "fund"
+        ? ""
+        : cleanText(raw?.exchange, 40).toUpperCase(),
+      currency,
+      price,
+      source: raw?.source === "example" ? "example" : "user",
+      provider: cleanText(raw?.provider || "Manual local valuation", 120),
+      securityType,
+      instrumentType: securityType,
+      valuationType,
+      valuationDate: /^\d{4}-\d{2}-\d{2}$/.test(cleanText(raw?.valuationDate, 10))
+        ? raw.valuationDate
+        : asOf.slice(0, 10),
+      asOf,
+      updatedAt: canonicalDateTime(raw?.updatedAt, now),
     };
   }
 
@@ -506,6 +667,13 @@
       sourceCurrency: normalizeCurrency(history.sourceCurrency),
       status: history.status === "stale" ? "stale" : "ready",
       error: cleanText(history.error, 500),
+      sourceUrl: sanitizeEvidenceUrl(history.sourceUrl),
+      securityType: normalizeSecurityType(history.securityType || history.instrumentType),
+      instrumentType: normalizeSecurityType(history.securityType || history.instrumentType),
+      valuationType: normalizeValuationType(
+        history.valuationType,
+        history.securityType || history.instrumentType,
+      ),
       generatedAt: canonicalDateTime(history.generatedAt || raw?.generatedAt, now),
       updatedAt: canonicalDateTime(history.updatedAt || raw?.updatedAt, now),
     };
@@ -675,6 +843,9 @@
       exchange: normalized.exchange || "",
       market: normalized.market || "",
       quoteCurrency: normalized.quoteCurrency || "",
+      securityType: normalized.securityType || "unknown",
+      instrumentType: normalized.securityType || "unknown",
+      valuationType: normalized.valuationType || "market",
     };
     if (operation === "resolve") {
       requestedInstrument.company = normalized.company || "";
@@ -793,6 +964,9 @@
           exchange: candidate.exchange,
           market: candidate.market,
           quoteCurrency: candidate.quoteCurrency,
+          securityType: candidate.securityType,
+          instrumentType: candidate.securityType,
+          valuationType: candidate.valuationType,
           confidence: candidate.confidence,
           provider: candidate.provider,
           sourceUrl: sanitizeEvidenceUrl(candidate.sourceUrl),
@@ -809,6 +983,14 @@
         exchange: mapping?.exchange || cleanText(input?.exchange, 40),
         market: mapping?.market || cleanText(input?.market, 80),
         quoteCurrency: mapping?.quoteCurrency || normalizeCurrency(input?.quoteCurrency),
+        securityType: mapping?.securityType || normalizeSecurityType(input?.securityType),
+        instrumentType: mapping?.securityType ||
+          normalizeSecurityType(input?.securityType || input?.instrumentType),
+        valuationType: mapping?.valuationType ||
+          normalizeValuationType(
+            input?.valuationType,
+            input?.securityType || input?.instrumentType,
+          ),
         candidates,
       },
       reason: cleanText(input?.reason, 1_000),
@@ -827,10 +1009,13 @@
     REQUEST_TIMEOUT_MS,
     MAX_RESPONSE_LENGTH,
     PUBLISHED_QUOTE_MAX_AGE_MS,
+    PUBLISHED_NAV_MAX_AGE_MS,
     cleanText,
     normalizeIsin,
     normalizeTicker,
     normalizeCurrency,
+    normalizeSecurityType,
+    normalizeValuationType,
     normalizeInstrumentId,
     canonicalInstrumentId,
     normalizeInstrumentCandidate,
@@ -841,6 +1026,7 @@
     mappingFromTransaction,
     seedCatalogFromStatic,
     normalizeRuntimeQuote,
+    normalizeBackupQuote,
     normalizeRuntimeHistory,
     normalizeMarketCacheEntry,
     mergeMarketCache,
