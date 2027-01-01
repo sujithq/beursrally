@@ -1,15 +1,15 @@
 {
   "version": 1,
   "status": "complete",
-  "checkedAt": "2026-12-31T21:25:28.984Z",
+  "checkedAt": "2027-01-01T15:40:52.902Z",
   "provider": {
     "name": "Mixed market and fund NAV providers",
     "note": "Best-effort daily NAVs and latest regular market values; not a real-time or guaranteed feed."
   },
   "targetCurrency": "EUR",
   "fx": {
-    "usdPerEur": 1.0543,
-    "eurPerGbp": 1.2013
+    "usdPerEur": 1.0552,
+    "eurPerGbp": 1.2021
   },
   "quotes": [
     {
@@ -18,7 +18,7 @@
       "symbol": "AKAM",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 116.30465712,
+      "price": 116.20545868,
       "currency": "EUR",
       "sourcePrice": 122.62,
       "sourceCurrency": "USD",
@@ -29,7 +29,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -38,7 +38,7 @@
       "symbol": "KHC",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 22.83031395,
+      "price": 22.81084155,
       "currency": "EUR",
       "sourcePrice": 24.07,
       "sourceCurrency": "USD",
@@ -49,7 +49,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -58,7 +58,7 @@
       "symbol": "KO",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 88.43782605,
+      "price": 88.36239575,
       "currency": "EUR",
       "sourcePrice": 93.24,
       "sourceCurrency": "USD",
@@ -69,7 +69,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -78,7 +78,7 @@
       "symbol": "MSFT",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 433.75699516,
+      "price": 433.38703563,
       "currency": "EUR",
       "sourcePrice": 457.31,
       "sourceCurrency": "USD",
@@ -89,7 +89,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -98,7 +98,7 @@
       "symbol": "NVDA",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 127.90477094,
+      "price": 127.79567854,
       "currency": "EUR",
       "sourcePrice": 134.85,
       "sourceCurrency": "USD",
@@ -109,7 +109,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -118,7 +118,7 @@
       "symbol": "AMD",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 442.35037466,
+      "price": 441.97308567,
       "currency": "EUR",
       "sourcePrice": 466.37,
       "sourceCurrency": "USD",
@@ -129,7 +129,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -149,7 +149,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -169,7 +169,7 @@
       "instrumentType": "equity",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -189,7 +189,7 @@
       "instrumentType": "etf",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -198,7 +198,7 @@
       "symbol": "EXCH.AS",
       "fundCode": null,
       "provider": "Yahoo Finance chart API",
-      "price": 7.60030352,
+      "price": 7.59382108,
       "currency": "EUR",
       "sourcePrice": 8.013,
       "sourceCurrency": "USD",
@@ -209,7 +209,7 @@
       "instrumentType": "etf",
       "valuationType": "market",
       "valuationDate": "2026-12-31",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -229,7 +229,7 @@
       "instrumentType": "etf",
       "valuationType": "market",
       "valuationDate": "2026-12-30",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -249,7 +249,7 @@
       "instrumentType": "fund",
       "valuationType": "nav",
       "valuationDate": "2026-12-30",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     },
     {
@@ -269,7 +269,7 @@
       "instrumentType": "etf",
       "valuationType": "market",
       "valuationDate": "2026-12-30",
-      "fetchedAt": "2026-12-31T21:25:28.984Z",
+      "fetchedAt": "2027-01-01T15:40:52.902Z",
       "stale": false
     }
   ],
